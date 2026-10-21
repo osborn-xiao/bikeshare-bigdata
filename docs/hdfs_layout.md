@@ -1,0 +1,67 @@
+# HDFS 目录规划
+
+> 副本数统一设置为 1（单机伪分布式，节省磁盘）
+> 命名空间：`hdfs://localhost:9000/user/hadoop/bikeshare/`
+
+## 目录一览
+
+```
+/user/hadoop/bikeshare/
+├── input/           原始 CSV（82 个，已完成）
+├── dwd/             清洗后明细（MapReduce 输出，W2 产出）
+├── dwd_pilot/       清洗验证输出（2 天 pilot，W2）
+├── dws/             Spark SQL 聚合表（Parquet，W2 产出）
+├── dws_pilot/       聚合验证输出（W2）
+├── model/           Spark MLlib 模型持久化（W3/W4 产出）
+└── output/          ⚠️ 禁止预置！MapReduce 会自动创建
+```
+
+## 各层格式
+
+### input（已落库）
+- 路径：`hdfs://localhost:9000/user/hadoop/bikeshare/input/`
+- 格式：CSV（UTF-8，无引号，每文件首行为表头）
+- 文件：`orders_<yyyymmdd>.csv`，共 82 个
+- 单文件行数：~150 万条（五一等假期约 100 万条）
+- 单文件大小：~200MB（20210601 因当天数据量少仅 127MB）
+- 总规模：16,580,250,499 字节（约 15.4 GB）
+
+CSV 首行表头：
+```
+START_TIME,START_LAT,START_LNG,END_TIME,END_LAT,END_LNG,USER_ID,COM_ID
+```
+
+### dwd（MapReduce 清洗输出，W2）
+- 格式：纯文本，`\t` 分隔
+- 字段：`key \t start_gh \t end_gh \t start_hour \t end_hour \t duration_sec`
+- key：`USER_ID|START_TIME`（去重键）
+- start_gh / end_gh：geohash 7 位编码（~150m 网格）
+- 清洗规则（mapper_clean.py）：
+  1. 跳过表头行
+  2. 字段数必须为 8
+  3. USER_ID 非空
+  4. 起点/终点坐标落在深圳范围（lat 22.40~22.90，lng 113.70~114.65）
+  5. 骑行时长 ∈ [60s, 86400s]
+- 作业成功会上报 Hadoop 计数器（组名 `BikeClean`），供数据质量报告页读取
+
+### dws（Spark SQL 聚合，W2）
+- 格式：Parquet（列式压缩，按 dt 分区）
+- 三张表：
+  1. **station_hour** — 站点 × 小时租还量
+     - `station_id` (geohash 7) | `dt_hour` | `rentals` | `returns` | `net_flow`
+  2. **station_info** — 热点站点信息
+     - `station_id` | `lat`（geohash 反解中心纬度）| `lng` | `total_trips`
+     - 仅保留 TOP_N=5000 或累计行程 ≥ 200 的网格
+  3. **calendar** — 日历维度
+     - `date` | `weekday` | `is_weekend` | `is_holiday` | `season`
+
+### model（W3/W4）
+- `model/gbt_rentals/` — GBT 租车量预测模型
+- `model/gbt_returns/` — GBT 还车量预测模型
+- `model/kmeans/` — 站点聚类模型
+
+## 注意事项
+
+1. **output 目录禁止预置**：MapReduce 输出目录不能预先存在，否则作业立即报错。`run_clean.sh` 已在开头自动 `hdfs dfs -rm -r -f "$OUT"`，但手动跑作业时也需留意。
+2. **副本数=1 必须在作业启动前已生效**：`hdfs-site.xml` 的 `dfs.replication=1` 已配置并验证。
+3. **Pilot vs Full**：先用 2 天数据（`orders_20210412.csv` + `orders_20210413.csv`）在 `dwd_pilot` / `dws_pilot` 端到端验证，确认无误后再跑全量 82 天。
