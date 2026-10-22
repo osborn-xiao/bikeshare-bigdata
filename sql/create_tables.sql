@@ -27,7 +27,7 @@ CREATE TABLE station_hour (
   dt_hour    DATETIME    NOT NULL COMMENT '小时时间片',
   rentals    INT         NOT NULL DEFAULT 0 COMMENT '租出量',
   returns    INT         NOT NULL DEFAULT 0 COMMENT '还回量',
-  net_flow   INT         NOT NULL DEFAULT 0 COMMENT '净流入 = returns - rentals',
+  net_flow   INT         NOT NULL DEFAULT 0 COMMENT '净流出 = rentals - returns（正值=车辆净流出，负值=净流入）',
   PRIMARY KEY (station_id, dt_hour),
   KEY idx_dt_hour (dt_hour)
 ) ENGINE=InnoDB COMMENT='站点×小时租还量';
@@ -60,7 +60,18 @@ CREATE TABLE clean_stat (
   PRIMARY KEY (rule_name)
 ) ENGINE=InnoDB COMMENT='清洗规则统计';
 
--- ---------- 6. 预测结果（W3 成员2 写入）----------
+-- ---------- 6. OD 流向 Top（由 etl/spark/agg_od_flow.py 产出，供 /api/od/top）----------
+DROP TABLE IF EXISTS od_flow;
+CREATE TABLE od_flow (
+  from_station VARCHAR(16) NOT NULL,
+  to_station   VARCHAR(16) NOT NULL,
+  trip_count   BIGINT      NOT NULL DEFAULT 0,
+  distance_km  DOUBLE      DEFAULT NULL COMMENT '两 geohash 中心间 haversine 距离',
+  PRIMARY KEY (from_station, to_station),
+  KEY idx_trip_count (trip_count)
+) ENGINE=InnoDB COMMENT='OD 流向 Top 500';
+
+-- ---------- 7. 预测结果（W3 成员2 写入）----------
 DROP TABLE IF EXISTS predict_result;
 CREATE TABLE predict_result (
   station_id      VARCHAR(16) NOT NULL,

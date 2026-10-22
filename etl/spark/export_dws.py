@@ -16,11 +16,13 @@ DWS_DEFAULT = "hdfs://localhost:9000/user/hadoop/bikeshare/dws"
 OUT_DEFAULT = "/home/hadoop/export"
 
 # 表名 -> 导出列（顺序与建表 / LOAD DATA 一致）
+# station_hour_dense 仅存 HDFS 供成员2 特征工程，不进 MySQL（小时级接口未约定）
 TABLES = {
     "station_hour": ["station_id", "dt_hour", "rentals", "returns", "net_flow"],
     "station_info": ["station_id", "lat", "lng", "total_trips"],
     "hotspot_stations": ["station_id", "trips"],
     "calendar": ["date", "weekday", "is_weekend", "is_holiday", "season"],
+    "od_flow": ["from_station", "to_station", "trip_count", "distance_km"],
 }
 
 

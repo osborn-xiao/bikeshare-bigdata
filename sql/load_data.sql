@@ -7,6 +7,7 @@ TRUNCATE TABLE station_hour;
 TRUNCATE TABLE station_info;
 TRUNCATE TABLE hotspot_stations;
 TRUNCATE TABLE calendar;
+TRUNCATE TABLE od_flow;
 
 LOAD DATA LOCAL INFILE '/home/hadoop/export/station_hour.csv'
 INTO TABLE station_hour
@@ -36,7 +37,15 @@ LINES TERMINATED BY '\n'
 IGNORE 1 LINES
 (`date`, weekday, is_weekend, is_holiday, season);
 
+LOAD DATA LOCAL INFILE '/home/hadoop/export/od_flow.csv'
+INTO TABLE od_flow
+FIELDS TERMINATED BY ',' OPTIONALLY ENCLOSED BY '"'
+LINES TERMINATED BY '\n'
+IGNORE 1 LINES
+(from_station, to_station, trip_count, distance_km);
+
 SELECT 'station_hour' AS tbl, COUNT(*) AS rows_cnt FROM station_hour
 UNION ALL SELECT 'station_info', COUNT(*) FROM station_info
 UNION ALL SELECT 'hotspot_stations', COUNT(*) FROM hotspot_stations
-UNION ALL SELECT 'calendar', COUNT(*) FROM calendar;
+UNION ALL SELECT 'calendar', COUNT(*) FROM calendar
+UNION ALL SELECT 'od_flow', COUNT(*) FROM od_flow;
