@@ -21,8 +21,5 @@ Thumbs.db
 .DS_Store
 
 # ===== 数据分发包（给队友发的 dump/parquet，超过 100MB 无法进 GitHub）=====
-# 目录整体忽略，但放行两个小文件：协作说明 + 天气 CSV（成员2 从仓库直接 pull）
-data_packages/*
-!data_packages/README_协作说明.md
-!data_packages/weather_hour.csv
+data_packages/
 sql/bikesched_full_data.sql
