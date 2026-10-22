@@ -93,9 +93,9 @@
 |--------|------|------|------|
 | 深圳共享单车骑行订单（实际使用） | 逐条行程：起止时间、起止经纬度、用户ID（脱敏） | 深圳政府数据开放平台（接口 29200_00403627） | **原始 129,003,055 行 / 15.4 GB，清洗后 126,648,608 行** |
 | ~~深圳政府公共自行车数据~~ | ~~站点信息 + 逐小时借还记录~~ | 调研后未采用（无稳定公开接口） | — |
-| 深圳天气数据（选做，未接入） | 逐小时气温、湿度、降水 | open-meteo | — |
+| 深圳天气数据（W3 已接入） | 逐小时气温、湿度、降水、风速、WMO 代码 | open-meteo 历史气象 API | 1,976 小时（与骑行观测窗口对齐） |
 
-> ⚠️ **实际仅使用第一个数据源**。早期方案中的"公共自行车数据"经调研无稳定获取渠道，已放弃；天气为选做模块，当前未接入。答辩时不要说"两个数据源"。
+> ⚠️ **主数据源为骑行订单**；天气数据（open-meteo，W3 接入）仅作为预测辅助特征。早期方案中的"公共自行车数据"经调研无稳定获取渠道，已放弃。
 > 详细字段与口径以 [data_dictionary.md](data_dictionary.md) 为准。
 
 ### 4.2 原始数据字段（实测 8 字段，与假想设计不同）
@@ -139,7 +139,7 @@
 - **`hotspot_stations` 热点排名表（5,000 行）**
 - **`calendar` 日历表（83 行）**：`date, weekday, is_weekend, is_holiday, season`（weekday：1=周日…7=周六）
 - **`od_flow` OD 流向表（Top 500 行）**：`from_station, to_station, trip_count, distance_km`（haversine）
-- ~~**`weather_hour` 天气表（选做）**~~：未接入
+- **`weather_hour` 天气表（1,976 行）**：`dt_hour, temp, humidity, precipitation, wind, weather_code, weather_level`（open-meteo 单点 22.5431/114.0579，Asia/Shanghai 本地时间；weather_level：0晴/1多云阴雾/2雨/3大雨雷暴）
 
 ### 4.5 特征工程
 
@@ -148,7 +148,7 @@
 | 时间特征 | hour, dayofweek, month, is_weekend, is_holiday, season |
 | 滞后特征 | lag_1h, lag_24h（昨天同时段）, lag_168h（上周同时段） |
 | 滑动统计 | ma_3h, ma_24h |
-| 天气特征（选做） | temp, humidity, wind, weather_level |
+| 天气特征 | temp, humidity, precipitation, wind, weather_level（全市单点，作全局控制变量） |
 | 站点特征 | cluster_id（KMeans 结果）, 站点历史平均需求 |
 | 标签 | rentals（租车量）、returns（还车量） |
 
@@ -218,6 +218,8 @@ Step3 输出调度清单：from_station, to_station, 数量 = min(|富余|, |缺
 **⑤ `clean_stat` 清洗统计表**：`rule_name` PK、`hit_count`、`remain_count`（供 /api/data/quality 直接读取）
 
 **⑥ `od_flow` OD 流向表（Top 500 行）**：`(from_station, to_station)` PK、`trip_count`、`distance_km`
+
+**⑥b `weather_hour` 天气表（W3 补充，1,976 行）**：`dt_hour` PK、`temp`、`humidity`、`precipitation`、`wind`、`weather_code`、`weather_level`
 
 **W3/W4 结果表（成员2 写入）**
 
@@ -295,7 +297,7 @@ Step3 输出调度清单：from_station, to_station, 数量 = min(|富余|, |缺
 
 - 数据集下载与调研，输出数据字典
 - MapReduce 清洗/统计作业
-- Spark SQL 聚合：站点×小时表、日历表、天气表（选做）
+- Spark SQL 聚合：站点×小时表、日历表、天气表
 - HDFS 目录规划、MySQL 建库建表、数据导入脚本
 - **交付物**：清洗后数据集、聚合表、建表 SQL
 
@@ -339,7 +341,7 @@ Step3 输出调度清单：from_station, to_station, 数量 = min(|富余|, |缺
 
 | 成员 | W1 环境与数据 | W2 清洗与聚合 | W3 预测模型 | W4 聚类与调度 | W5 系统联调 | W6 PPT与答辩 |
 |------|--------------|--------------|------------|--------------|------------|-------------|
-| 成员1（数据工程） | 下载深圳数据集；数据上传 HDFS | MapReduce 清洗作业；Spark SQL 聚合 station_hour、日历表；MySQL 建库建表 | 数据质量报告；导入脚本完善；天气表（选做） | 聚类/预测/调度结果表入库支持；数据链路校验 | 修复数据问题；补数；部署文档 | PPT |
+| 成员1（数据工程） | 下载深圳数据集；数据上传 HDFS | MapReduce 清洗作业；Spark SQL 聚合 station_hour、日历表；MySQL 建库建表 | 数据质量报告；导入脚本完善；天气表（已接入） | 聚类/预测/调度结果表入库支持；数据链路校验 | 修复数据问题；补数；部署文档 | PPT |
 | 成员2（算法） | 验证 PySpark 环境；算法方案调研 | 数据探索分析（EDA）；特征体系设计；特征工程 Pipeline 开发 | LR/RF/GBT 训练调参；RMSE/MAE/R² 评估；基线对比 | KMeans 聚类与簇画像；调度算法实现与评估；模型存 HDFS、结果写 MySQL | 模型优化；指标复核；配合前端接口字段 | PPT |
 | 成员3（系统开发） | 搭 Flask + Vue 项目骨架 | Flask 基础接口（mock 数据）；前端大屏框架；地图组件 | 热力图、趋势分析页面；数据看板接口联调；站点详情页 | 预测分析页面；调度推荐页面（表格+弧线）；聚类与模型评估页面；OD 流向与数据质量页面 | 全链路联调；bug 修复；演示流程编排 | PPT |
 

@@ -1,6 +1,6 @@
 # 项目进度交接
 
-> 更新时间：2026-10-22（W2 结束）
+> 更新时间：2026-10-22（W2 结束；W3 初补天气模块）
 > 负责人：成员1（数据采集与数据工程）
 
 ---
@@ -26,6 +26,12 @@
 库：bikesched    地址：localhost:3306
 账号：bike / bike123456
 ```
+
+### W3 初 天气模块 ✅
+- 数据源：open-meteo 历史气象 API（全市单点 22.5431/114.0579，Asia/Shanghai 本地时间）
+- `weather_hour` 表 1,976 行入库（MySQL 第 7 张表 + HDFS `/dws/weather_hour` Parquet）
+- 实测：气温 17.8~33.2℃ / 湿度 40~100% / 降水 787 小时；level 分布 0=434h、1=755h、2=787h、3=0h
+- 校验通过：`station_hour` 全部 dt_hour 均可命中天气（成员2 join 不丢行）
 
 ### 环境 ✅
 - 虚拟机 Ubuntu：Hadoop 3.3.5 伪分布式 + Spark 3.5.9（local 模式）+ MySQL 8.0.46
@@ -80,6 +86,13 @@ mysql -u bike -pbike123456 --local-infile=1 --default-character-set=utf8mb4 bike
 #  4) 校验
 mysql -u bike -pbike123456 bikesched -e "SELECT COUNT(*) FROM od_flow;"   -- 应为 500
 hdfs dfs -ls hdfs://localhost:9000/user/hadoop/bikeshare/dws/station_hour_dense/ | wc -l   -- 应为 ~81 个 parquet 文件（含 _SUCCESS）
+
+# ---------- W3 天气链路（已完成，复跑用）----------
+#  Windows 侧：python collector/fetch_weather.py  →  collector/weather_csv/shenzhen_weather.csv
+scp collector/weather_csv/shenzhen_weather.csv hadoop@192.168.223.136:/home/hadoop/
+hdfs dfs -mkdir -p /user/hadoop/bikeshare/input/weather && hdfs dfs -put -f /home/hadoop/shenzhen_weather.csv /user/hadoop/bikeshare/input/weather/
+spark-submit --master "local[*]" etl/spark/agg_weather_hour.py   # 自带四重校验，并导出平铺 CSV 到 /home/hadoop/export
+mysql -u bike -pbike123456 --local-infile=1 --default-character-set=utf8mb4 bikesched < sql/add_weather.sql   # 增量，只动 weather_hour
 ```
 
 ## 四、踩坑记录（详见项目记忆）

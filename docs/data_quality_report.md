@@ -62,6 +62,7 @@
 | hotspot_stations | 5,000 | 热点排名（与 station_info 同口径） |
 | calendar | 83 | 日历维度表（2021-04-10 至 2021-07-01，共 83 个自然日） |
 | od_flow | 500 | Top 500 OD 流向 + haversine 距离 |
+| weather_hour | 1,976 | 逐小时天气（open-meteo，与稠密表观测窗口严格对齐） |
 
 **核心指标**：
 - 时间范围：2021-04-10 00:00 → 2021-07-01 07:00
@@ -74,7 +75,7 @@
 ## 5. 异常数据说明
 
 1. **COM_ID 为空**：原始数据中运营公司字段缺失率接近 100%，本阶段不做公司维度拆分。
-2. **天气数据**：为选做模块，目前未接入。若后续有时间，可通过外部气象 API 按日期补录。
+2. **天气数据（W3 已接入）**：open-meteo 历史气象 API（全市单点 22.5431, 114.0579，Asia/Shanghai 本地时间），逐小时气温/湿度/降水/风速/WMO 代码，共 1,976 小时，与稠密表观测窗口严格对齐，已入库 `weather_hour` 表。实测：气温 17.8~33.2℃、湿度 40~100%、降水小时数 787（占 39.8%）；weather_level 分布：晴/少云 434h、多云/阴/雾 755h、雨 787h、大雨/雷暴 0h（ERA5 在该窗口未对深圳标出雷暴级代码）。
 3. **站点容量**：原始数据不包含单车投放量或车桩容量，建模阶段的 `capacity` 字段暂为估算值。
 
 ---
@@ -82,6 +83,6 @@
 ## 6. 下游交付物
 
 - HDFS：/user/hadoop/bikeshare/dwd（清洗明细，7.1 GB）
-- HDFS：/user/hadoop/bikeshare/dws（聚合结果：station_hour / station_info / hotspot_stations / calendar / od_flow 入 MySQL；station_hour_dense 仅 HDFS）
-- MySQL：bikesched 库 6 张表：station_hour / station_info / hotspot_stations / calendar / clean_stat / od_flow
+- HDFS：/user/hadoop/bikeshare/dws（聚合结果：station_hour / station_info / hotspot_stations / calendar / od_flow / weather_hour 入 MySQL；station_hour_dense 仅 HDFS）
+- MySQL：bikesched 库 7 张表：station_hour / station_info / hotspot_stations / calendar / clean_stat / od_flow / weather_hour
 - 接口账号：`bike` / `bike123456` @ localhost:3306

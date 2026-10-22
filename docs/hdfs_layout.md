@@ -7,10 +7,10 @@
 
 ```
 /user/hadoop/bikeshare/
-├── input/           原始 CSV（82 个，已完成）
+├── input/           原始 CSV（82 个，已完成）+ 天气 CSV（W3）
 ├── dwd/             清洗后明细（MapReduce 输出，W2 产出）
 ├── dwd_pilot/       清洗验证输出（2 天 pilot，W2）
-├── dws/             Spark SQL 聚合表（Parquet，W2 产出）
+├── dws/             Spark SQL 聚合表（Parquet，W2 产出，W3 增 weather_hour）
 ├── dws_pilot/       聚合验证输出（W2）
 ├── model/           Spark MLlib 模型持久化（W3/W4 产出）
 └── output/          ⚠️ 禁止预置！MapReduce 会自动创建
@@ -31,6 +31,11 @@ CSV 首行表头：
 START_TIME,START_LAT,START_LNG,END_TIME,END_LAT,END_LNG,USER_ID,COM_ID
 ```
 
+天气子目录（W3 补充）：
+- 路径：`hdfs://localhost:9000/user/hadoop/bikeshare/input/weather/shenzhen_weather.csv`
+- 来源：open-meteo 历史气象 API（`collector/fetch_weather.py` 采集），1,976 行 + 表头
+- 列：time, temperature_2m, relative_humidity_2m, precipitation, wind_speed_10m, weather_code
+
 ### dwd（MapReduce 清洗输出，W2）
 - 格式：纯文本，`\t` 分隔
 - 字段：`key \t start_gh \t end_gh \t start_hour \t end_hour \t duration_sec`
@@ -46,7 +51,7 @@ START_TIME,START_LAT,START_LNG,END_TIME,END_LAT,END_LNG,USER_ID,COM_ID
 
 ### dws（Spark SQL 聚合 + OD 补充，W2 → W3 初）
 - 格式：Parquet（列式压缩）
-- 共 6 张表：
+- 共 7 张表：
   1. **station_hour** — 站点 × 小时租还量（稀疏，仅有行程的小时）
      - `station_id` (geohash 7) | `dt_hour` | `rentals` | `returns` | `net_flow`
      - **net_flow = rentals − returns（正值=净流出，负值=净流入）**
@@ -62,6 +67,9 @@ START_TIME,START_LAT,START_LNG,END_TIME,END_LAT,END_LNG,USER_ID,COM_ID
   6. **od_flow** — OD 流向 Top 500（供 /api/od/top）
      - `from_station` | `to_station` | `trip_count` | `distance_km`
      - distance_km 为两 geohash 中心 haversine 距离
+  7. **weather_hour** — 逐小时天气（W3 补充，供成员2 特征 join 与天气展示）
+     - `dt_hour` | `temp` | `humidity` | `precipitation` | `wind` | `weather_code` | `weather_level`
+     - 1,976 小时完整观测窗口，与 station_hour_dense 严格对齐；已同步导出 MySQL
 
 ### model（W3/W4）
 - `model/gbt_rentals/` — GBT 租车量预测模型

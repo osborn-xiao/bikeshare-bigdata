@@ -116,3 +116,32 @@
 | Windows 本地备份 | `数据采集/raw_csv/`（82 个 CSV，约 14 GB） |
 | 原始总行数（含表头） | **129,003,055**（W2 实测，替换原"约 1.4 亿"估算） |
 | 清洗后保留 | **126,648,608**（保留率 98.18%，详见 data_quality_report.md） |
+
+---
+
+## 七、天气数据（W3 补充）
+
+| 项目 | 内容 |
+|------|------|
+| 数据源 | open-meteo 历史气象 API（archive-api.open-meteo.com/v1/archive），免费无密钥 |
+| 采集点 | 单点代表全市：lat 22.5431 / lng 114.0579（市中心） |
+| 时间口径 | **Asia/Shanghai 本地时间**，与骑行 START_TIME 同口径 |
+| 覆盖窗口 | 2021-04-10 00:00 ~ 2021-07-01 07:00，共 **1,976 小时**（82 完整日 × 24 + 末日 8 小时，与 station_hour_dense 严格对齐） |
+| 采集脚本 | `collector/fetch_weather.py`（Windows），聚合作业 `etl/spark/agg_weather_hour.py`（VM） |
+| 落库位置 | HDFS `/dws/weather_hour`（Parquet，供成员2 join）+ MySQL `weather_hour`（1,976 行） |
+
+**字段说明**：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `dt_hour` | datetime PK | 小时时间片 |
+| `temp` | decimal(5,2) | 气温 ℃（2m） |
+| `humidity` | tinyint | 相对湿度 %（2m） |
+| `precipitation` | decimal(6,2) | 小时降水量 mm |
+| `wind` | decimal(6,2) | 10m 风速 km/h |
+| `weather_code` | smallint | WMO 天气代码 |
+| `weather_level` | tinyint | 0=晴/少云(0,1)　1=多云/阴/雾(2,3,45,48)　2=雨(51~67,80,81)　3=大雨/雷暴(82,95,96,99) |
+
+**实测统计**：气温 17.8~33.2℃；湿度 40~100%；降水小时数 787（占 39.8%）；weather_level 分布：0=434h、1=755h、2=787h、3=0h（ERA5 在该窗口未对深圳标出雷暴级代码，雨全部归入 level 2）。
+
+> ⚠️ 单点天气意味着同一时刻所有站点取值相同，只能作为**全局控制变量**（如"是否雨天"），不能当站点级特征使用。
