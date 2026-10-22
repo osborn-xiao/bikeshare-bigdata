@@ -120,14 +120,28 @@ CREATE TABLE model_eval (
   PRIMARY KEY (model, target)
 ) ENGINE=InnoDB;
 
--- ---------- 11. 应用账号（供 Flask 后端使用）+ 批量导入开关 ----------
+-- ---------- 11. 天气维度表（W3 天气模块补充：open-meteo 历史气象 API，Asia/Shanghai 本地时间）----------
+DROP TABLE IF EXISTS weather_hour;
+CREATE TABLE weather_hour (
+  dt_hour       DATETIME     NOT NULL COMMENT '小时时间片（本地时间，与骑行数据同口径）',
+  temp          DECIMAL(5,2) DEFAULT NULL COMMENT '气温 ℃（2m）',
+  humidity      TINYINT      DEFAULT NULL COMMENT '相对湿度 %（2m）',
+  precipitation DECIMAL(6,2) DEFAULT NULL COMMENT '小时降水量 mm',
+  wind          DECIMAL(6,2) DEFAULT NULL COMMENT '10m 风速 km/h',
+  weather_code  SMALLINT     DEFAULT NULL COMMENT 'WMO 天气代码（open-meteo）',
+  weather_level TINYINT      DEFAULT NULL COMMENT '0=晴/少云 1=多云/阴/雾 2=雨 3=大雨/雷暴',
+  PRIMARY KEY (dt_hour)
+) ENGINE=InnoDB COMMENT='逐小时天气表（1976 小时，与 station_hour_dense 观测窗口对齐）';
+
+-- ---------- 12. 应用账号（供 Flask 后端使用）+ 批量导入开关 ----------
 CREATE USER IF NOT EXISTS 'bike'@'localhost' IDENTIFIED BY 'bike123456';
 GRANT ALL PRIVILEGES ON bikesched.* TO 'bike'@'localhost';
 FLUSH PRIVILEGES;
 SET GLOBAL local_infile = 1;
 
 -- ===== 数据导入 =====
--- 5 张已产出表用 sql/load_data.sql 批量导入（CSV 由 etl/spark/export_dws.py 从 HDFS 导出）；
--- clean_stat 由清洗统计作业入库；od_flow 也可单独用 sql/add_od_flow.sql 增量入库（不 TRUNCATE 他表）。
+-- 6 张已产出表用 bash sql/load_data.sh 全量导入（守卫脚本，先校验 CSV 齐全才执行）；
+-- clean_stat 由清洗统计作业入库；
+-- od_flow 单表增量用 sql/add_od_flow.sql；weather_hour 单表增量用 sql/add_weather.sql（均不 TRUNCATE 他表）。
 -- W3/W4 结果表（predict_result / rebalance_plan / cluster_result / model_eval）由成员2 用
 -- MySQL Connector 或 pandas.to_sql 写入。

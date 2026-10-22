@@ -24,12 +24,15 @@ OUT_DEFAULT = "/home/hadoop/export"
 
 # 表名 -> 导出列（顺序与建表 / LOAD DATA 一致）
 # station_hour_dense 仅存 HDFS 供成员2 特征工程，不进 MySQL
+# weather_hour 的平铺 CSV 通常由 agg_weather_hour.py 直接产出；
+# 此处注册是为了全量重建链路可一次导全（若 Parquet 不存在会跳过并告警）
 TABLES = {
     "station_hour": ["station_id", "dt_hour", "rentals", "returns", "net_flow"],
     "station_info": ["station_id", "lat", "lng", "total_trips"],
     "hotspot_stations": ["station_id", "trips"],
     "calendar": ["date", "weekday", "is_weekend", "is_holiday", "season"],
     "od_flow": ["from_station", "to_station", "trip_count", "distance_km"],
+    "weather_hour": ["dt_hour", "temp", "humidity", "precipitation", "wind", "weather_code", "weather_level"],
 }
 
 
@@ -73,7 +76,14 @@ def main():
     os.makedirs(out_local, exist_ok=True)
 
     for name, cols in TABLES.items():
-        df = spark.read.parquet("%s/%s" % (dws, name)).select(*cols)
+        path = "%s/%s" % (dws, name)
+        try:
+            df = spark.read.parquet(path).select(*cols)
+        except Exception as exc:
+            if "exist" not in str(exc).lower():
+                raise
+            print("⚠️ 跳过 %s：Parquet 不存在（%s），请先运行对应的 agg 作业" % (name, path))
+            continue
         n = df.count()
         print(">> 导出 %s (%d 行) ..." % (name, n))
         (df.coalesce(1)
