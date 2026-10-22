@@ -1,85 +1,103 @@
--- ===== W2 占位版 =====
--- MySQL 建库建表。库名 bikesched，字符集 utf8mb4。
--- 成员1 在 W2 跑完 Spark 聚合后，需把 station_hour / calendar / station_info 也入库。
--- 成员2 在 W4 出聚类/调度结果后，需把 cluster_result / rebalance_plan / predict_result / model_eval 写入。
+-- ===== bikesched 建库建表（与虚拟机线上部署一致，W2 实测版）=====
+-- 执行方式：sudo mysql < create_tables.sql
+-- 注意：本脚本含 DROP TABLE，仅用于全新环境初始化；虚拟机已有数据时切勿重复执行！
+--       如需新增字段请用 ALTER TABLE。
 
-CREATE DATABASE IF NOT EXISTS bikesched DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE DATABASE IF NOT EXISTS bikesched DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
 USE bikesched;
 
--- ---------- 1. 站点信息 ----------
+-- ---------- 1. 站点信息（cluster_id / cluster_label / capacity 由 W4 聚类环节回填）----------
 DROP TABLE IF EXISTS station_info;
 CREATE TABLE station_info (
-  station_id   VARCHAR(32) PRIMARY KEY,    -- geohash 7 位编码，如 ws1234567
-  lat          DOUBLE NOT NULL,            -- 中心纬度
-  lng          DOUBLE NOT NULL,            -- 中心经度
-  cluster_id   INT DEFAULT NULL,           -- KMeans 分簇（W4 填充）
-  cluster_label VARCHAR(32) DEFAULT NULL,  -- 簇语义标签（W4 填充）
-  capacity     INT DEFAULT 50,             -- 虚拟站点容量（估算）
-  total_trips  BIGINT DEFAULT 0,           -- 全窗口累计行程数
-  INDEX idx_cluster (cluster_id)
-) ENGINE=InnoDB;
+  station_id    VARCHAR(16) NOT NULL COMMENT 'geohash7 虚拟站点编号',
+  name          VARCHAR(64)  DEFAULT NULL COMMENT '站点名称（虚拟站点用“站点_<geohash>”）',
+  lat           DECIMAL(10,6) DEFAULT NULL COMMENT '中心纬度',
+  lng           DECIMAL(10,6) DEFAULT NULL COMMENT '中心经度',
+  cluster_id    INT           DEFAULT NULL COMMENT '所属簇（W4 回填）',
+  cluster_label VARCHAR(32)   DEFAULT NULL COMMENT '簇语义标签（W4 回填）',
+  capacity      INT           DEFAULT NULL COMMENT '车队容量（暂为空）',
+  total_trips   BIGINT        DEFAULT 0 COMMENT '窗口内累计行程数',
+  PRIMARY KEY (station_id)
+) ENGINE=InnoDB COMMENT='虚拟站点信息';
 
--- ---------- 2. 站点 × 小时 聚合表 ----------
+-- ---------- 2. 站点×小时租还量（核心表，预测与热力图数据源）----------
 DROP TABLE IF EXISTS station_hour;
 CREATE TABLE station_hour (
-  station_id   VARCHAR(32) NOT NULL,
-  dt_hour      DATETIME NOT NULL,
-  rentals      INT DEFAULT 0,
-  returns      INT DEFAULT 0,
-  net_flow     INT DEFAULT 0,
+  station_id VARCHAR(16) NOT NULL COMMENT 'geohash7 虚拟站点编号',
+  dt_hour    DATETIME    NOT NULL COMMENT '小时时间片',
+  rentals    INT         NOT NULL DEFAULT 0 COMMENT '租出量',
+  returns    INT         NOT NULL DEFAULT 0 COMMENT '还回量',
+  net_flow   INT         NOT NULL DEFAULT 0 COMMENT '净流入 = returns - rentals',
   PRIMARY KEY (station_id, dt_hour),
-  INDEX idx_hour (dt_hour),
-  INDEX idx_station (station_id)
-) ENGINE=InnoDB;
+  KEY idx_dt_hour (dt_hour)
+) ENGINE=InnoDB COMMENT='站点×小时租还量';
 
--- ---------- 3. 日历表 ----------
+-- ---------- 3. 热点站点排名 ----------
+DROP TABLE IF EXISTS hotspot_stations;
+CREATE TABLE hotspot_stations (
+  station_id VARCHAR(16) NOT NULL,
+  trips      BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (station_id)
+) ENGINE=InnoDB COMMENT='热点站点排名';
+
+-- ---------- 4. 日历维度（weekday 采用 Spark dayofweek 约定：1=周日 ... 7=周六）----------
 DROP TABLE IF EXISTS calendar;
 CREATE TABLE calendar (
-  date         DATE PRIMARY KEY,
-  weekday      TINYINT NOT NULL,           -- 1=Monday ... 7=Sunday
-  is_weekend   TINYINT(1) NOT NULL,
-  is_holiday   TINYINT(1) NOT NULL,
-  season       VARCHAR(8) NOT NULL
-) ENGINE=InnoDB;
+  `date`      DATE     NOT NULL,
+  weekday     TINYINT  DEFAULT NULL COMMENT '1=周日 ... 7=周六',
+  is_weekend  TINYINT  DEFAULT NULL,
+  is_holiday  TINYINT  DEFAULT NULL,
+  season      VARCHAR(4) DEFAULT NULL,
+  PRIMARY KEY (`date`)
+) ENGINE=InnoDB COMMENT='日期维度表';
 
--- ---------- 4. 预测结果 ----------
+-- ---------- 5. 清洗统计（数据质量报告页读取，W2 已入库）----------
+DROP TABLE IF EXISTS clean_stat;
+CREATE TABLE clean_stat (
+  rule_name    VARCHAR(64) NOT NULL COMMENT '清洗规则名',
+  hit_count    BIGINT      NOT NULL DEFAULT 0 COMMENT '命中/剔除条数',
+  remain_count BIGINT      DEFAULT NULL COMMENT '该步之后剩余条数',
+  PRIMARY KEY (rule_name)
+) ENGINE=InnoDB COMMENT='清洗规则统计';
+
+-- ---------- 6. 预测结果（W3 成员2 写入）----------
 DROP TABLE IF EXISTS predict_result;
 CREATE TABLE predict_result (
-  station_id      VARCHAR(32) NOT NULL,
+  station_id      VARCHAR(16) NOT NULL,
   dt_hour         DATETIME NOT NULL,
   model           VARCHAR(16) NOT NULL,    -- lr / rf / gbt
   target          VARCHAR(16) NOT NULL,    -- rentals / returns
   pred_value      INT DEFAULT NULL,
   actual_value    INT DEFAULT NULL,
   PRIMARY KEY (station_id, dt_hour, model, target),
-  INDEX idx_model (model),
-  INDEX idx_dt (dt_hour)
+  KEY idx_model (model),
+  KEY idx_dt (dt_hour)
 ) ENGINE=InnoDB;
 
--- ---------- 5. 调度清单 ----------
+-- ---------- 7. 调度清单（W4 写入）----------
 DROP TABLE IF EXISTS rebalance_plan;
 CREATE TABLE rebalance_plan (
   plan_date       DATE NOT NULL,
-  from_station    VARCHAR(32) NOT NULL,
-  to_station      VARCHAR(32) NOT NULL,
+  from_station    VARCHAR(16) NOT NULL,
+  to_station      VARCHAR(16) NOT NULL,
   bike_num        INT NOT NULL,
   gap             INT DEFAULT NULL,        -- 目标站缺口
   distance_km     DOUBLE DEFAULT NULL,
-  INDEX idx_plan_date (plan_date),
-  INDEX idx_from (from_station),
-  INDEX idx_to (to_station)
+  KEY idx_plan_date (plan_date),
+  KEY idx_from (from_station),
+  KEY idx_to (to_station)
 ) ENGINE=InnoDB;
 
--- ---------- 6. 聚类结果 ----------
+-- ---------- 8. 聚类结果（W4 写入）----------
 DROP TABLE IF EXISTS cluster_result;
 CREATE TABLE cluster_result (
-  station_id    VARCHAR(32) PRIMARY KEY,
+  station_id    VARCHAR(16) PRIMARY KEY,
   cluster_id    INT NOT NULL,
   cluster_label VARCHAR(32) DEFAULT NULL,
-  INDEX idx_cluster (cluster_id)
+  KEY idx_cluster (cluster_id)
 ) ENGINE=InnoDB;
 
--- ---------- 7. 模型评估 ----------
+-- ---------- 9. 模型评估（W3/W4 写入）----------
 DROP TABLE IF EXISTS model_eval;
 CREATE TABLE model_eval (
   model          VARCHAR(16) NOT NULL,
@@ -91,14 +109,13 @@ CREATE TABLE model_eval (
   PRIMARY KEY (model, target)
 ) ENGINE=InnoDB;
 
--- ---------- 8. 清洗统计（数据质量报告页用）----------
-DROP TABLE IF EXISTS clean_stat;
-CREATE TABLE clean_stat (
-  rule_name    VARCHAR(48) PRIMARY KEY,
-  hit_count    BIGINT NOT NULL,
-  remark       VARCHAR(256) DEFAULT NULL
-) ENGINE=InnoDB;
+-- ---------- 10. 应用账号（供 Flask 后端使用）+ 批量导入开关 ----------
+CREATE USER IF NOT EXISTS 'bike'@'localhost' IDENTIFIED BY 'bike123456';
+GRANT ALL PRIVILEGES ON bikesched.* TO 'bike'@'localhost';
+FLUSH PRIVILEGES;
+SET GLOBAL local_infile = 1;
 
--- ===== 占位插入：后续用 Python 批量导入替换 =====
--- 成员2 在 W3/W4 出结果后，建议用 MySQL Connector 或 pandas.to_sql 批量写入。
--- 成员1 在 W2 跑完 MapReduce 后，clean_stat 的 hit_count 从 Hadoop 计数器（组名 BikeClean）取值。
+-- ===== 数据导入 =====
+-- 4 张已产出表用 sql/load_data.sql 批量导入（CSV 由 etl/spark/export_dws.py 从 HDFS 导出）。
+-- W3/W4 结果表（predict_result / rebalance_plan / cluster_result / model_eval）由成员2 用
+-- MySQL Connector 或 pandas.to_sql 写入。
