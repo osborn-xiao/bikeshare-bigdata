@@ -40,7 +40,7 @@ bike-scheduling-system/          ← 本仓库根目录
 │   ├── data_dictionary.md           数据字典（字段、质量、坐标系、入库分布）
 │   ├── hdfs_layout.md               HDFS 目录规划与各层格式
 │   ├── api_contract.md              Flask REST 接口契约（成员3 mock 用）
-│   └── w1_validation.md             W1 验收证据
+│   └── progress_handoff.md          项目进度交接（成员1 维护）
 ├── scripts/                     便捷脚本（在 VM Ubuntu 中运行）
 │   ├── upload_to_hdfs.sh            本地 raw_csv → HDFS
 │   └── check_hdfs.sh                校验 HDFS 文件数 / 副本 / 大小

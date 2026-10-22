@@ -60,7 +60,7 @@ bash etl/mapreduce/run_clean_stat.sh
 
 # HDFS → CSV → MySQL
 spark-submit --master "local[*]" --driver-memory 2g etl/spark/export_dws.py
-mysql -u bike -pbike123456 --local-infile=1 --default-character-set=utf8mb4 bikesched < sql/load_data.sql
+bash sql/load_data.sh   # 守卫脚本：先校验 6 个 CSV 齐全才执行，防止 TRUNCATE 后导入失败清库（⛔成员2/3 勿跑，只需导入 dump）
 
 # ---------- W3 初补充（为成员2/3 补数据，不是每次夜跑都需要）----------
 # 【重要】先跑 pilot 验证流程！pilot 用 dwd_pilot/dws_pilot（2 天数据），几分钟出结果

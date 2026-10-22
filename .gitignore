@@ -2,6 +2,7 @@
 collector/raw_csv/
 *.csv
 !collector/probe_result.csv
+!collector/weather_csv/*.csv
 
 # ===== Python 虚拟环境与缓存 =====
 .venv/
