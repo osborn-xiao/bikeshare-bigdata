@@ -51,7 +51,7 @@ START_TIME,START_LAT,START_LNG,END_TIME,END_LAT,END_LNG,USER_ID,COM_ID
      - `station_id` (geohash 7) | `dt_hour` | `rentals` | `returns` | `net_flow`
      - **net_flow = rentals − returns（正值=净流出，负值=净流入）**
   2. **station_hour_dense** — 站点 × 小时稠密表（补零，供成员2 lag 特征工程）
-     - 5000 站点 × 83 天 × 24 小时 = **9,960,000 行**（calendar 全网格），`repartition(80)` 输出
+     - 5000 站点 × **1976 小时完整观测窗口** = **9,880,000 行**（末日截断到 07:00，避免把未观测时段误补零污染 lag 特征），`repartition(80)` 输出
      - ⚠️ 仅存 HDFS，不进 MySQL（小时级接口未约定）
   3. **station_info** — 热点站点信息
      - `station_id` | `lat`（geohash 反解中心纬度）| `lng` | `total_trips`

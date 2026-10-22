@@ -18,3 +18,7 @@ logs/
 # ===== 系统文件 =====
 Thumbs.db
 .DS_Store
+
+# ===== 数据分发包（给队友发的 dump/parquet，超过 100MB 无法进 GitHub）=====
+data_packages/
+sql/bikesched_full_data.sql

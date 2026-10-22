@@ -9,7 +9,14 @@
 为什么只写 HDFS 不写 MySQL？
     MySQL 端无小时级接口需求（api_contract 未约定），保留稀疏表给成员3 足够。
 
-满格规模：5000 站点 × 83 天 × 24 小时 = 9,960,000 行（calendar 全网格；末日 2021-07-01 的 08:00~23:00 补 0）
+满格规模：5000 站点 × 完整观测窗口 ≈ 1976 小时 × 5000 ≈ 9,880,000 行
+
+时间窗口语义（GPT 审查 P0-2）：
+    原始数据实际观测范围 = 2021-04-10 00:00:00 → 2021-07-01 07:00:00
+    末日 2021-07-01 的 08:00~23:00 不是"零需求"，而是数据窗口没覆盖。
+    因此 dense 表的小时**只展开到 07:00 为止**，不盲目补 0 到 23:00。
+    这样得到的是「完整观测窗口的严格等间隔稠密时间轴」，不会把未观测时段
+    误判为零需求去污染成员2 的 lag 特征和标签训练。
 
 用法：
     spark-submit --master "local[*]" densify_station_hour.py [DWS路径]
@@ -17,11 +24,17 @@
     DWS  = hdfs://localhost:9000/user/hadoop/bikeshare/dws
 """
 import sys
-from datetime import timedelta
 
 from pyspark.sql import SparkSession, functions as F
+from datetime import datetime, timedelta
 
 DWS_DEFAULT = "hdfs://localhost:9000/user/hadoop/bikeshare/dws"
+
+# 硬边界：来自原始数据实际观测范围（data_quality_report §4 已核验）
+# 这是最终截断边界，确保 dense 与稀疏表观测窗口严格对齐
+WINDOW_START = datetime(2021, 4, 10, 0, 0, 0)
+WINDOW_END   = datetime(2021, 7, 1, 7, 0, 0)  # 含 07:00，不含 08:00
+# 验证：(WINDOW_END - WINDOW_START).total_seconds() / 3600 = 1976 ✓
 
 
 def main():
@@ -36,33 +49,30 @@ def main():
     print(">> 读取 DWS:", dws)
     sparse = spark.read.parquet("%s/station_hour" % dws)
     stations = spark.read.parquet("%s/station_info" % dws).select("station_id").distinct()
-    cal = spark.read.parquet("%s/calendar" % dws)
 
-    # ---- 1) 由 calendar 展开每小时 dt_hour ----
-    # calendar 共 83 天（2021-04-10 ~ 2021-07-01），每天 24 小时 → 1992 个小时网格
-    date_strs = [r[0] for r in cal.select(F.col("date").cast("string")).collect()]
-    print(">> 日历天数:", len(date_strs))
+    # ---- 1) 先用稀疏表的实际 min/max 做 sanity check ----
+    bounds = sparse.agg(
+        F.min("dt_hour").alias("min_dt"),
+        F.max("dt_hour").alias("max_dt"),
+    ).collect()[0]
+    print(">> 稀疏表观测范围:", bounds["min_dt"], "→", bounds["max_dt"])
+    print(">> 使用硬边界:", WINDOW_START, "→", WINDOW_END)
 
-    # Spark 生成小时序列（用 explode + sequence 更高效）
-    dates_df = spark.createDataFrame([(d,) for d in date_strs], ["date"])
-    hours_df = (dates_df
-                .withColumn("hours_arr", F.explode(F.sequence(F.lit(0), F.lit(23))))
-                .withColumn("dt_hour", F.concat(F.col("date"), F.lit(" "),
-                                                F.lpad(F.col("hours_arr").cast("string"), 2, "0"),
-                                                F.lit(":00:00")))
-                .select("dt_hour"))
+    # ---- 2) 从硬边界构造小时序列（不再用 calendar 全网格）----
+    # 以小时为步长，从 WINDOW_START 到 WINDOW_END（含）
+    total_hours = int((WINDOW_END - WINDOW_START).total_seconds() / 3600) + 1
+    print(">> 小时序列长度（含首尾）:", total_hours)
+    hour_list = [WINDOW_START + timedelta(hours=i) for i in range(total_hours)]
 
-    # 末日 2021-07-01 只到 07:00（数据采到 07:00 即有值，但 08:00 起均无）
-    # 保留 07:00 是因为稀疏表里可能有它；08:00~23:00 会补成 0，语义正确（那天确实没有数据）
-    n_hours = hours_df.count()
-    print(">> 小时网格行数:", n_hours)
+    hours_df = spark.createDataFrame([(h.strftime("%Y-%m-%d %H:%M:%S"),) for h in hour_list], ["dt_hour"])
 
-    # ---- 2) 站点 × 小时 cross join ----
+    # ---- 3) 站点 × 小时 cross join ----
     grid = stations.crossJoin(hours_df)
     n_grid = grid.count()
-    print(">> 站点 × 小时 满格:", n_grid)
+    print(">> 站点 × 小时 满格:", n_grid, "(理论 %d × %d = %d)" % (
+        stations.count(), total_hours, stations.count() * total_hours))
 
-    # ---- 3) 左连接稀疏表，缺失补 0 ----
+    # ---- 4) 左连接稀疏表，缺失补 0 ----
     dense = (grid.join(sparse, on=["station_id", "dt_hour"], how="left")
              .fillna({"rentals": 0, "returns": 0})
              .withColumn("net_flow", F.col("rentals") - F.col("returns"))
@@ -71,16 +81,19 @@ def main():
     print(">> 稠密表行数:", n_dense)
     print(">> 校验差值 (应为 0):", n_dense - n_grid)
 
-    # ---- 4) 写 HDFS ----
+    # ---- 5) 抽样验证 ----
+    print(">> dense 时间边界:")
+    dense.agg(F.min("dt_hour"), F.max("dt_hour")).show(truncate=False)
+
+    # ---- 6) 写 HDFS ----
     out = dws + "/station_hour_dense"
-    # repartition 控制输出文件数：5000 个站点 × 1992 小时 = 9,960,000 行
-    # 单分区 ~12 万行（约 15MB），80 个分区兼顾下游并行度与 namenode 压力
+    # repartition 控制输出文件数；80 个分区兼顾下游并行度与 namenode 压力
     print(">> 写入:", out, "(repartition 80)")
     (dense.repartition(80)
          .write.mode("overwrite")
          .parquet(out))
 
-    print(">> 稠密化完成")
+    print(">> ✅ 稠密化完成（完整观测窗口截断到 07:00）")
     spark.stop()
 
 

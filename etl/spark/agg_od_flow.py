@@ -88,13 +88,23 @@ def main():
           .select("start_gh", "end_gh")
           .filter((F.col("start_gh").isNotNull()) & (F.col("end_gh").isNotNull())))
 
+    # ---- 0) 限制端点必须在 station_info（Top 5000 热点站点）中 ----
+    # GPT P1-5 警告：不加此过滤，OD 端点可能落在非热点 geohash 里，
+    # /api/od/top 接口的地图线路将缺少端点坐标无法渲染
+    hot_stations = spark.read.parquet("%s/station_info" % dws_path).select("station_id").distinct()
+    df = (df.join(hot_stations, df["start_gh"] == hot_stations["station_id"], how="inner")
+            .drop("station_id")
+            .join(hot_stations, df["end_gh"] == hot_stations["station_id"], how="inner")
+            .drop("station_id"))
+    print(">> 过滤后（两端点均在 Top 5000 热点中）剩余行程:", df.count())
+
     # ---- 1) OD 聚合 ----
     od_all = (df.groupBy(F.col("start_gh").alias("from_station"),
                          F.col("end_gh").alias("to_station"))
                 .agg(F.count("*").alias("trip_count"))
                 .cache())
     n_pairs = od_all.count()
-    print(">> OD 唯一起终点对:", n_pairs)
+    print(">> OD 唯一起终点对（两端点均在热点中）:", n_pairs)
 
     # ---- 2) Top N ----
     od_top = od_all.orderBy(F.desc("trip_count")).limit(TOP_N)

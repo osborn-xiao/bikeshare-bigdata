@@ -124,7 +124,7 @@
 | 5 | 起终点坐标在深圳市范围 lat 22.40~22.90 / lng 113.70~114.65（`coord_out_of_range`） | 121,130 |
 | 6 | 时间可解析（`time_parse_error`） | 0 |
 | 7 | 骑行时长 ∈ [60s, 86400s]（`duration_out_of_range`） | 1,747,070 |
-| 8 | 按 `USER_ID + START_TIME` 去重（`dup_removed_in_combiner` + `dup_removed_in_reducer`） | 486,165 |
+| 8 | 按 `USER_ID + START_TIME` 去重（`duplicate_trip`，最终去重数，不拆分 combiner+reducer） | 486,165 |
 
 保留 **126,648,608** 行，保留率 **98.18%**。详见 [data_quality_report.md](data_quality_report.md)。
 
@@ -134,7 +134,7 @@
   - rentals = 该小时从本站出发的行程数；returns = 到达本站的行程数
   - **net_flow = rentals − returns（正值=净流出）**
   - ⚠️ 只含"有行程的站点×小时"，不能直接做 lag 特征
-- **`station_hour_dense` 稠密补零表（9,960,000 行，仅 HDFS）**：5000 站点 × 83 天 × 24 小时全网格补零，供成员2 lag_1h/24h/168h 特征工程
+- **`station_hour_dense` 稠密补零表（9,880,000 行，仅 HDFS）**：5000 站点 × 1976 小时完整观测窗口补零（末日截断到 07:00，避免未观测时段误补零），供成员2 lag_1h/24h/168h 特征工程
 - **`station_info` 站点信息表（5,000 行）**：geohash7 热点 Top 5000 + 中心坐标 + 累计行程数
 - **`hotspot_stations` 热点排名表（5,000 行）**
 - **`calendar` 日历表（83 行）**：`date, weekday, is_weekend, is_holiday, season`（weekday：1=周日…7=周六）
