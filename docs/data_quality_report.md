@@ -56,10 +56,12 @@
 
 | 表 | 行数 | 说明 |
 |------|------|------|
-| station_hour | 8,685,665 | 站点×小时租还量（2021-04-10 至 2021-07-01） |
+| station_hour | 8,685,665 | 站点×小时租还量（2021-04-10 至 2021-07-01，稀疏表） |
+| station_hour_dense | 9,960,000 | 稠密补零表（5000 站点 × 83 天 × 24 小时，**仅存 HDFS**，供 lag 特征工程） |
 | station_info | 5,000 | 热点站点 + 中心经纬度 + 累计行程数 |
 | hotspot_stations | 5,000 | 热点排名（与 station_info 同口径） |
 | calendar | 83 | 日历维度表（2021-04-10 至 2021-07-01，共 83 个自然日） |
+| od_flow | 500 | Top 500 OD 流向 + haversine 距离 |
 
 **核心指标**：
 - 时间范围：2021-04-10 00:00 → 2021-07-01 07:00
@@ -80,6 +82,6 @@
 ## 6. 下游交付物
 
 - HDFS：/user/hadoop/bikeshare/dwd（清洗明细，7.1 GB）
-- HDFS：/user/hadoop/bikeshare/dws（聚合结果，58 MB）
-- MySQL：bikesched 库，含 station_hour / station_info / hotspot_stations / calendar / clean_stat / od_flow（Top 500 OD 流向）
+- HDFS：/user/hadoop/bikeshare/dws（聚合结果：station_hour / station_info / hotspot_stations / calendar / od_flow 入 MySQL；station_hour_dense 仅 HDFS）
+- MySQL：bikesched 库 6 张表：station_hour / station_info / hotspot_stations / calendar / clean_stat / od_flow
 - 接口账号：`bike` / `bike123456` @ localhost:3306

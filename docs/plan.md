@@ -24,10 +24,10 @@
 ```
 ┌──────────────────┐   ┌───────────────────────┐   ┌─────────────────────────┐
 │  数据源           │   │  ETL / 清洗            │   │  分布式存储              │
-│ 深圳哈啰单车      │──▶│ MapReduce 清洗去重     │──▶│ HDFS                    │
-│ (深圳政府公开)    │   │ + Spark SQL 聚合       │   │  /raw   原始行程CSV      │
-│ 深圳政府公共自行车 │   │                       │   │  /dwd   明细表(Parquet)  │
-│ 天气数据（选做）   │   │                       │   │  /dws   站点×小时聚合表  │
+│ 深圳政府开放平台   │──▶│ MapReduce 清洗去重     │──▶│ HDFS                    │
+│ 共享单车骑行订单   │   │ + Spark SQL 聚合       │   │  /input 原始行程CSV      │
+│ (单数据源，§4.1)  │   │                       │   │  /dwd   清洗明细         │
+│                  │   │                       │   │  /dws   聚合表(Parquet)  │
 └──────────────────┘   └───────────────────────┘   └───────────┬─────────────┘
                                                                 │ Spark读取
                                                     ┌───────────▼─────────────┐
@@ -91,40 +91,55 @@
 
 | 数据集 | 内容 | 来源 | 规模 |
 |--------|------|------|------|
-| 深圳哈啰共享单车骑行记录 | 逐条行程：起止时间、起止站点、经纬度、骑行类型 | 深圳政府数据开放平台 / 哈啰开放数据 | 百万级 |
-| 深圳政府公共自行车数据 | 站点信息 + 逐小时借还记录 | 深圳通 / 深圳交通局公开数据 | 数十万~百万 |
-| 深圳天气数据（选做） | 逐小时气温、湿度、降水 | 深圳气象局 / open-meteo | — |
+| 深圳共享单车骑行订单（实际使用） | 逐条行程：起止时间、起止经纬度、用户ID（脱敏） | 深圳政府数据开放平台（接口 29200_00403627） | **原始 129,003,055 行 / 15.4 GB，清洗后 126,648,608 行** |
+| ~~深圳政府公共自行车数据~~ | ~~站点信息 + 逐小时借还记录~~ | 调研后未采用（无稳定公开接口） | — |
+| 深圳天气数据（选做，未接入） | 逐小时气温、湿度、降水 | open-meteo | — |
 
-> 主用 **深圳哈啰 + 深圳公共自行车** 两个数据源，天气为选做模块（若时间不够可不加）。
+> ⚠️ **实际仅使用第一个数据源**。早期方案中的"公共自行车数据"经调研无稳定获取渠道，已放弃；天气为选做模块，当前未接入。答辩时不要说"两个数据源"。
+> 详细字段与口径以 [data_dictionary.md](data_dictionary.md) 为准。
 
-### 4.2 原始数据字段
+### 4.2 原始数据字段（实测 8 字段，与假想设计不同）
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| `trip_id` | string | 行程唯一ID |
-| `ride_type` | string | 共享单车 / 公共自行车 |
-| `started_at` | datetime | 开始时间 |
-| `ended_at` | datetime | 结束时间 |
-| `start_station` | string | 起点站 |
-| `end_station` | string | 终点站 |
-| `start_lat` / `start_lng` | double | 起点坐标 |
-| `end_lat` / `end_lng` | double | 终点坐标 |
-| `member_type` | string | 会员 / 单次（⚠️ 实际原始数据 COM_ID 字段缺失率 ≈ 100%，**本项目不可用**，前端饼图改为"工作日/周末占比"） |
+| `START_TIME` / `END_TIME` | string | 起止时间（带 `.0` 毫秒后缀，解析需截断） |
+| `START_LAT` / `START_LNG` | double | 起点坐标（GCJ-02） |
+| `END_LAT` / `END_LNG` | double | 终点坐标 |
+| `USER_ID` | string | 用户 ID（已脱敏，仅用于去重键） |
+| `COM_ID` | string | 运营公司 ID（**实测基本全空，不可用**） |
 
-### 4.3 清洗规则（MapReduce / Spark SQL）
+> ⚠️ 原始数据**没有** trip_id / ride_type / start_station / end_station / member_type 字段：
+> - 无站点字段 → 用 geohash7 生成虚拟站点（见 data_dictionary.md §四）
+> - 无 member_type → 前端"会员/单次占比饼图"已改为"工作日/周末占比"
+> - 去重键 = `USER_ID + START_TIME`
 
-1. 按 `trip_id` 去重
-2. 骑行时长 ∈ [60s, 24h]，超界剔除
-3. 站点 ID 非空、坐标落在深圳市范围内（lat 22.4~22.8，lng 113.8~114.7）
-4. 站点编码归一（同一站点历史改名/换ID，建立映射表）
-5. 关键字段缺失的行程剔除并记录剔除统计
+### 4.3 清洗规则（MapReduce 实测，计数器组名 `BikeClean`）
 
-### 4.4 聚合层（Spark SQL）
+| # | 规则（计数器名） | 实测剔除 |
+|---|---|---|
+| 1 | 跳过表头（`skip_header`） | 82 |
+| 2 | 字段数必须为 8（`malformed_field_count`） | 0 |
+| 3 | USER_ID 非空（`missing_user_id`） | 0 |
+| 4 | 坐标可解析（`coord_parse_error`） | 0 |
+| 5 | 起终点坐标在深圳市范围 lat 22.40~22.90 / lng 113.70~114.65（`coord_out_of_range`） | 121,130 |
+| 6 | 时间可解析（`time_parse_error`） | 0 |
+| 7 | 骑行时长 ∈ [60s, 86400s]（`duration_out_of_range`） | 1,747,070 |
+| 8 | 按 `USER_ID + START_TIME` 去重（`dup_removed_in_combiner` + `dup_removed_in_reducer`） | 486,165 |
 
-- **`station_hour` 站点×小时表**：`station_id, dt_hour, rentals, returns, net_flow`
+保留 **126,648,608** 行，保留率 **98.18%**。详见 [data_quality_report.md](data_quality_report.md)。
+
+### 4.4 聚合层（Spark SQL，均已产出）
+
+- **`station_hour` 站点×小时表（稀疏，8,685,665 行）**：`station_id, dt_hour, rentals, returns, net_flow`
   - rentals = 该小时从本站出发的行程数；returns = 到达本站的行程数
-- **`calendar` 日历表**：`date, weekday, is_weekend, is_holiday, season`
-- **`weather_hour` 天气表（选做）**：`dt_hour, temp, humidity, wind, weather_level`
+  - **net_flow = rentals − returns（正值=净流出）**
+  - ⚠️ 只含"有行程的站点×小时"，不能直接做 lag 特征
+- **`station_hour_dense` 稠密补零表（9,960,000 行，仅 HDFS）**：5000 站点 × 83 天 × 24 小时全网格补零，供成员2 lag_1h/24h/168h 特征工程
+- **`station_info` 站点信息表（5,000 行）**：geohash7 热点 Top 5000 + 中心坐标 + 累计行程数
+- **`hotspot_stations` 热点排名表（5,000 行）**
+- **`calendar` 日历表（83 行）**：`date, weekday, is_weekend, is_holiday, season`（weekday：1=周日…7=周六）
+- **`od_flow` OD 流向表（Top 500 行）**：`from_station, to_station, trip_count, distance_km`（haversine）
+- ~~**`weather_hour` 天气表（选做）**~~：未接入
 
 ### 4.5 特征工程
 
@@ -174,49 +189,52 @@ Step3 输出调度清单：from_station, to_station, 数量 = min(|富余|, |缺
 
 ### 5.4 MapReduce 作业
 
-至少实现一个 MapReduce 作业（如"站点×日期行程数统计"），结果写入 HDFS 供 Spark 使用。
+已实现：清洗 + 去重作业（`mapper_clean.py` + `combiner_dedup.py` + `reducer_dedup.py`），清洗/去重全程计数器上报（组名 `BikeClean`，规则明细见 §4.3），输出去重后明细写入 HDFS `/dwd` 供 Spark 聚合使用。
 
 ---
 
 ## 6. 数据库设计（MySQL）
 
-库名：`bikesched`
+库名：`bikesched`（账号 `bike` / `bike123456` @ localhost:3306）。
+权威定义见 [sql/create_tables.sql](../sql/create_tables.sql)；以下为对齐后的实际结构。
 
-**① `station_info` 站点信息表**
+**已入库（成员1，W2/W3 初）**
 
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| `station_id` | varchar(32) PK | 站点ID |
-| `name` | varchar(128) | 站点名 |
-| `lat` / `lng` | double | 坐标 |
-| `cluster_id` | int | 所属簇 |
-| `capacity` | int | 车桩容量 |
-
-**② `predict_result` 预测结果表**
+**① `station_hour` 站点×小时租还量（核心表，8,685,665 行）**
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| `station_id` | varchar(32) | 站点 |
-| `dt_hour` | datetime | 预测时段 |
-| `model` | varchar(16) | lr / rf / gbt |
-| `pred_rentals` / `pred_returns` | int | 预测租/还量 |
-| `actual_rentals` | int | 真实值（测试集回填） |
+| `station_id` | varchar(16) PK | geohash7 虚拟站点 |
+| `dt_hour` | datetime PK | 小时时间片 |
+| `rentals` / `returns` | int | 租出 / 还回量 |
+| `net_flow` | int | **rentals − returns（正值=净流出）** |
 
-**③ `rebalance_plan` 调度清单表**
+**② `station_info` 站点信息表（5,000 行）**：`station_id` PK、`name`、`lat`/`lng`、`cluster_id`、`cluster_label`、`capacity`（后三者 W4 回填，当前 NULL）、`total_trips`
+
+**③ `hotspot_stations` 热点排名表（5,000 行）**：`station_id` PK、`trips`
+
+**④ `calendar` 日历维度表（83 行）**：`date` PK、`weekday`（1=周日…7=周六）、`is_weekend`、`is_holiday`、`season`
+
+**⑤ `clean_stat` 清洗统计表**：`rule_name` PK、`hit_count`、`remain_count`（供 /api/data/quality 直接读取）
+
+**⑥ `od_flow` OD 流向表（Top 500 行）**：`(from_station, to_station)` PK、`trip_count`、`distance_km`
+
+**W3/W4 结果表（成员2 写入）**
+
+**⑦ `predict_result` 预测结果表（长表）**
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| `plan_date` | date | 方案日期 |
-| `from_station` / `to_station` | varchar(32) | 调出/调入站 |
-| `bike_num` | int | 调运数量 |
-| `gap` | int | 目标站缺口 |
-| `distance_km` | double | 站点距离 |
+| `station_id` / `dt_hour` / `model` / `target` | 联合 PK | model ∈ lr/rf/gbt；**target ∈ rentals/returns，每行一个目标** |
+| `pred_value` / `actual_value` | int | 预测值 / 真实值（测试集回填） |
 
-**④ `cluster_result` 聚类结果表**：`station_id, cluster_id, cluster_label`
+> 后端读此表需按 `station_id+dt_hour+model` pivot 成宽表再返给前端（见 api_contract.md §5）。
 
-**⑤ `model_eval` 模型评估表**：`model, rmse, mae, r2, train_seconds`
+**⑧ `model_eval` 模型评估表**：`(model, target)` 联合 PK、`rmse`、`mae`、`r2`、`train_seconds`（共 3 模型 × 2 target = 6 行）
 
-**⑥ `clean_stat` 清洗统计表**：`rule_name, hit_count, remain_count`（供数据质量报告页读取）
+**⑨ `cluster_result` 聚类结果表**：`station_id` PK、`cluster_id`、`cluster_label`
+
+**⑩ `rebalance_plan` 调度清单表（无主键）**：`plan_date`、`from_station`、`to_station`、`bike_num`、`gap`、`distance_km`
 
 ---
 
@@ -258,7 +276,7 @@ Step3 输出调度清单：from_station, to_station, 数量 = min(|富余|, |缺
 
 | 项目 | 技术 |
 |------|------|
-| 数据集 | 深圳哈啰单车 + 深圳政府公共自行车数据 |
+| 数据集 | 深圳政府数据开放平台·共享单车骑行订单（单数据源，见 §4.1） |
 | 操作系统 | Ubuntu（虚拟机） |
 | 分布式文件系统 | Hadoop HDFS |
 | ETL | MapReduce（清洗/统计） + Spark SQL（聚合） |

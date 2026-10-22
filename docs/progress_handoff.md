@@ -19,7 +19,7 @@
 | MapReduce 清洗 | HDFS `/user/hadoop/bikeshare/dwd` | 126,648,608 行 / 7.1 GB（保留率 98.18%） |
 | Spark 聚合 | HDFS `/user/hadoop/bikeshare/dws` | 6 张表（含 station_hour_dense 供 lag 特征、od_flow 供 OD 流向页） |
 | MySQL 入库 | `bikesched` 库 | 6 张表：station_hour 8,685,665、station_info 5,000、hotspot_stations 5,000、calendar 83、clean_stat、od_flow Top 500 |
-| 质量报告 | `clean_stat` 表 + [docs/data_quality_report.md](data_quality_report.md) | 10 条清洗规则全记录 |
+| 质量报告 | `clean_stat` 表 + [docs/data_quality_report.md](data_quality_report.md) | 清洗/去重计数器全记录（保留率 98.18%） |
 
 **MySQL 连接信息**（给成员2/3）：
 ```

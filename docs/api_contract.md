@@ -16,6 +16,8 @@
 | **时间窗口** | 骑行数据 2021-04-10 00:00 → **2021-07-01 07:00**（末日仅采到 07:00，07:00~23:00 无行程） | 任何涉及"最近一天/末日"的接口要注意末天只有 7 小时数据 |
 | **数据规模** | 清洗后总行程数 **126,648,608 行**（不是 1.38 亿）；站点 5000 个；OD 流向表只存 Top 500 | mock 数值请按这个量级编造，避免联调时前后端对不上 |
 | **net_flow 方向** | `station_hour.net_flow = rentals - returns`（**正值=净流出，负值=净流入**），MySQL 表注释有误已修正 | 趋势接口 / 热力图展示净流向时注意方向别写反 |
+| **total_trips 与 trend 口径差** | `overview.total_trips` = 清洗后全量行程 **126,648,608**；而 trend / heatmap / 站点类接口基于 `station_hour`（仅 Top 5000 热点站），其租出合计 **93,768,680**、还回合计 **91,299,888**（约覆盖全量的 74%） | 联调时 trend 日聚合总和 ≠ total_trips 是**预期现象**，不是 bug；如要一致，overview 可改读 station_hour 口径 |
+| **W4 前 cluster 字段为空** | `station_info.cluster_id / cluster_label / capacity` 在 W4 聚类回填前均为 **NULL** | 前端对 null 要有兜底展示（如"未聚类"），不要假设必有值 |
 
 ---
 
@@ -47,10 +49,12 @@
   "lng": 114.0065,
   "cluster_id": 2,
   "cluster_label": "通勤居住区",
-  "capacity": 50,
+  "capacity": null,
   "total_trips": 12345
 }
 ```
+
+> `cluster_id` / `cluster_label` 在 W4 聚类回填前为 `null`；`capacity` 始终为 `null`（原始数据无车队容量），前端需兜底。
 
 ---
 
@@ -63,11 +67,13 @@
 {
   "total_trips": 126648608,
   "active_stations": 5000,
-  "peak_hour": 18,
-  "peak_trips": 980000,
+  "peak_hour": 8,
+  "peak_trips": 187432,
   "date_range": ["2021-04-10", "2021-07-01"]
 }
 ```
+
+> `peak_trips` = 峰值小时全系统行程数（station_hour 按 dt_hour 汇总后取 max，~18 万量级；日均约 114 万，峰值小时约占 16%）。不要写成日总量级。`peak_hour` 为峰值所在小时（0-23，实测早高峰 8 时）。
 
 ---
 
@@ -121,8 +127,8 @@ week 时 label 形如 `2021-W18`，month 形如 `2021-05`。
   "station_id": "ws1234567",
   "model": "gbt",
   "predictions": [
-    {"dt_hour": "2021-06-28T08:00:00", "pred_rentals": 123, "pred_returns": 98, "actual_rentals": 118},
-    {"dt_hour": "2021-06-28T09:00:00", "pred_rentals": 87, "pred_returns": 105, "actual_rentals": 91},
+    {"dt_hour": "2021-06-28T08:00:00", "pred_rentals": 123, "pred_returns": 98, "actual_rentals": 118, "actual_returns": 102},
+    {"dt_hour": "2021-06-28T09:00:00", "pred_rentals": 87, "pred_returns": 105, "actual_rentals": 91, "actual_returns": 110},
     ...
   ]
 }
@@ -130,22 +136,27 @@ week 时 label 形如 `2021-W18`，month 形如 `2021-05`。
 
 predictions 覆盖测试集最近 7 天 × 24 小时。actual 仅测试集回填，未来日期 actual 为 null。
 
+> ⚠️ **存储结构注意**：MySQL `predict_result` 是**长表**（每行一个 target：`station_id, dt_hour, model, target(rentals|returns), pred_value, actual_value`）。后端需按 `station_id+dt_hour+model` **pivot 成宽表**后再返回本接口结构。
+
 ---
 
 ## 6. 模型评估对比
 
 `GET /api/model/eval`
 
-**Response.data**：数组
+**Response.data**：数组（每模型 × 每 target 一条，共 3 模型 × 2 target = 6 条）
 ```json
 [
-  {"model": "lr",  "rmse": 23.4, "mae": 18.2, "r2": 0.71},
-  {"model": "rf",  "rmse": 15.1, "mae": 11.3, "r2": 0.89},
-  {"model": "gbt", "rmse": 12.8, "mae": 9.5,  "r2": 0.92}
+  {"model": "lr",  "target": "rentals", "rmse": 23.4, "mae": 18.2, "r2": 0.71},
+  {"model": "lr",  "target": "returns", "rmse": 21.8, "mae": 16.9, "r2": 0.73},
+  {"model": "rf",  "target": "rentals", "rmse": 15.1, "mae": 11.3, "r2": 0.89},
+  {"model": "rf",  "target": "returns", "rmse": 14.6, "mae": 10.8, "r2": 0.90},
+  {"model": "gbt", "target": "rentals", "rmse": 12.8, "mae": 9.5,  "r2": 0.92},
+  {"model": "gbt", "target": "returns", "rmse": 12.1, "mae": 9.1,  "r2": 0.93}
 ]
 ```
 
-每模型两条记录（rentals / returns），可按 `target` 字段区分。
+与 MySQL `model_eval` 表一一对应（主键 `model + target`，另有 `train_seconds` 字段可选返回）。前端按 `target` 分组展示。
 
 ---
 
@@ -174,14 +185,14 @@ predictions 覆盖测试集最近 7 天 × 24 小时。actual 仅测试集回填
 
 ## 8. 调度清单
 
-`GET /api/rebalance?date=2021-06-28`
+`GET /api/rebalance?date=2021-06-30`
 
-**Query**：`date`（可选，默认最近一天）
+**Query**：`date`（可选，默认 **2021-06-30**——数据窗口最后一个完整自然日；2021-07-01 只有 00~07 时数据，不宜作为默认）
 
 **Response.data**：
 ```json
 {
-  "plan_date": "2021-06-28",
+  "plan_date": "2021-06-30",
   "total_orders": 156,
   "total_bikes": 312,
   "gap_coverage": 0.78,
@@ -207,7 +218,7 @@ predictions 覆盖测试集最近 7 天 × 24 小时。actual 仅测试集回填
     "station_id": "ws1234567",
     "lat": 22.6539, "lng": 114.0065,
     "cluster_id": 1, "cluster_label": "通勤居住区",
-    "capacity": 50
+    "capacity": null
   },
   "history_trend": [
     {"dt": "2021-06-21", "rentals": 1320, "returns": 1280},
@@ -221,13 +232,16 @@ predictions 覆盖测试集最近 7 天 × 24 小时。actual 仅测试集回填
 }
 ```
 
+> ⚠️ `station.capacity` 恒为 `null`；`load`（当前库存/安全线）原始数据不存在，由 W4 调度模块基于 net_flow 累计推算或给出估算值，前端按估算值展示即可。
+> `predict_curve` 读取 `predict_result` 长表后 pivot（同 §5 说明）。
+
 ---
 
 ## 10. Top OD 流向
 
 `GET /api/od/top?limit=10`
 
-**Query**：`limit`（可选，默认 10，最大 50）
+**Query**：`limit`（可选，默认 10，最大 **500**——`od_flow` 表共存 Top 500）
 
 **Response.data**：数组
 ```json
@@ -237,31 +251,36 @@ predictions 覆盖测试集最近 7 天 × 24 小时。actual 仅测试集回填
 ]
 ```
 
+> 实现：直接 `SELECT * FROM od_flow ORDER BY trip_count DESC LIMIT ?`。实测 Top1 约 2.1 万单、距离 ~1km；`from_station = to_station`（原地借还）是合法记录，前端可选择过滤或单独标注。
+
 ---
 
 ## 11. 数据质量报告
 
 `GET /api/data/quality`
 
-**Response.data**：
+**Response.data**（以下为 **W2 实测真实值**，mock 也必须用这组数字，禁止再编造）：
 ```json
 {
-  "raw_total": 138500000,
-  "clean_total": 134200000,
-  "keep_rate": 0.9688,
+  "raw_total": 129003055,
+  "clean_total": 126648608,
+  "keep_rate": 0.9818,
   "rules": [
-    {"rule": "skip_header",         "hit_count": 82},
-    {"rule": "malformed_field_count","hit_count": 1234},
-    {"rule": "missing_user_id",     "hit_count": 5678},
-    {"rule": "coord_out_of_range",  "hit_count": 45678},
-    {"rule": "coord_parse_error",   "hit_count": 890},
-    {"rule": "time_parse_error",    "hit_count": 2340},
-    {"rule": "duration_out_of_range","hit_count": 8765}
+    {"rule": "skip_header",           "hit_count": 82},
+    {"rule": "malformed_field_count", "hit_count": 0},
+    {"rule": "missing_user_id",       "hit_count": 0},
+    {"rule": "coord_parse_error",     "hit_count": 0},
+    {"rule": "coord_out_of_range",    "hit_count": 121130},
+    {"rule": "time_parse_error",      "hit_count": 0},
+    {"rule": "duration_out_of_range", "hit_count": 1747070},
+    {"rule": "duplicate_trip",        "hit_count": 486165}
   ]
 }
 ```
 
-rules[].hit_count 对应 MapReduce 作业中 Hadoop 计数器的值（组名 `BikeClean`）。
+> - `raw_total` 含 82 行表头；纯数据行 129,002,973。`keep_rate = clean_total / 129002973 ≈ 0.98175`。
+> - `rule` 字段与 MapReduce 计数器（组名 `BikeClean`）同名；`duplicate_trip` = combiner + reducer 两级去重之和（`dup_removed_in_combiner` + `dup_removed_in_reducer`）。
+> - 后端实现：直接 `SELECT rule_name, hit_count FROM clean_stat`（W2 已入库），无需重算。若 clean_stat 中规则名与本表不完全一致，以后端读取结果为准并同步修正本表。
 
 ---
 

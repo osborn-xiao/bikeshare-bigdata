@@ -9,7 +9,7 @@
 为什么只写 HDFS 不写 MySQL？
     MySQL 端无小时级接口需求（api_contract 未约定），保留稀疏表给成员3 足够。
 
-满格规模：5000 站点 × 1976 小时 ≈ 9,880,000 行（窗口 2021-04-10 00:00 → 2021-07-01 07:00）
+满格规模：5000 站点 × 83 天 × 24 小时 = 9,960,000 行（calendar 全网格；末日 2021-07-01 的 08:00~23:00 补 0）
 
 用法：
     spark-submit --master "local[*]" densify_station_hour.py [DWS路径]
@@ -39,7 +39,7 @@ def main():
     cal = spark.read.parquet("%s/calendar" % dws)
 
     # ---- 1) 由 calendar 展开每小时 dt_hour ----
-    # 窗口：2021-04-10 00:00 → 2021-07-01 07:00，共 1976 小时
+    # calendar 共 83 天（2021-04-10 ~ 2021-07-01），每天 24 小时 → 1992 个小时网格
     date_strs = [r[0] for r in cal.select(F.col("date").cast("string")).collect()]
     print(">> 日历天数:", len(date_strs))
 
@@ -73,7 +73,7 @@ def main():
 
     # ---- 4) 写 HDFS ----
     out = dws + "/station_hour_dense"
-    # repartition 控制输出文件数：5000 个站点 × 1976 小时 ≈ 988 万行
+    # repartition 控制输出文件数：5000 个站点 × 1992 小时 = 9,960,000 行
     # 单分区 ~12 万行（约 15MB），80 个分区兼顾下游并行度与 namenode 压力
     print(">> 写入:", out, "(repartition 80)")
     (dense.repartition(80)

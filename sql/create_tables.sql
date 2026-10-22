@@ -85,7 +85,7 @@ CREATE TABLE predict_result (
   KEY idx_dt (dt_hour)
 ) ENGINE=InnoDB;
 
--- ---------- 7. 调度清单（W4 写入）----------
+-- ---------- 8. 调度清单（W4 写入）----------
 DROP TABLE IF EXISTS rebalance_plan;
 CREATE TABLE rebalance_plan (
   plan_date       DATE NOT NULL,
@@ -99,7 +99,7 @@ CREATE TABLE rebalance_plan (
   KEY idx_to (to_station)
 ) ENGINE=InnoDB;
 
--- ---------- 8. 聚类结果（W4 写入）----------
+-- ---------- 9. 聚类结果（W4 写入）----------
 DROP TABLE IF EXISTS cluster_result;
 CREATE TABLE cluster_result (
   station_id    VARCHAR(16) PRIMARY KEY,
@@ -108,7 +108,7 @@ CREATE TABLE cluster_result (
   KEY idx_cluster (cluster_id)
 ) ENGINE=InnoDB;
 
--- ---------- 9. 模型评估（W3/W4 写入）----------
+-- ---------- 10. 模型评估（W3/W4 写入）----------
 DROP TABLE IF EXISTS model_eval;
 CREATE TABLE model_eval (
   model          VARCHAR(16) NOT NULL,
@@ -120,13 +120,14 @@ CREATE TABLE model_eval (
   PRIMARY KEY (model, target)
 ) ENGINE=InnoDB;
 
--- ---------- 10. 应用账号（供 Flask 后端使用）+ 批量导入开关 ----------
+-- ---------- 11. 应用账号（供 Flask 后端使用）+ 批量导入开关 ----------
 CREATE USER IF NOT EXISTS 'bike'@'localhost' IDENTIFIED BY 'bike123456';
 GRANT ALL PRIVILEGES ON bikesched.* TO 'bike'@'localhost';
 FLUSH PRIVILEGES;
 SET GLOBAL local_infile = 1;
 
 -- ===== 数据导入 =====
--- 4 张已产出表用 sql/load_data.sql 批量导入（CSV 由 etl/spark/export_dws.py 从 HDFS 导出）。
+-- 5 张已产出表用 sql/load_data.sql 批量导入（CSV 由 etl/spark/export_dws.py 从 HDFS 导出）；
+-- clean_stat 由清洗统计作业入库；od_flow 也可单独用 sql/add_od_flow.sql 增量入库（不 TRUNCATE 他表）。
 -- W3/W4 结果表（predict_result / rebalance_plan / cluster_result / model_eval）由成员2 用
 -- MySQL Connector 或 pandas.to_sql 写入。
