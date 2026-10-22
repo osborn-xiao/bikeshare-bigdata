@@ -65,7 +65,7 @@
 - 时间范围：2021-04-10 00:00 → 2021-07-01 07:00
 - 总租出量：93,768,680
 - 总还回量：91,299,888
-- 净流入：2,468,792
+- **净流出（租车 − 还车）：+2,468,792**（注意方向：本项目定义 `net_flow = rentals − returns`，正值代表车辆从系统净流出）
 
 ---
 
@@ -81,5 +81,5 @@
 
 - HDFS：/user/hadoop/bikeshare/dwd（清洗明细，7.1 GB）
 - HDFS：/user/hadoop/bikeshare/dws（聚合结果，58 MB）
-- MySQL：bikesched 库，含 station_hour / station_info / hotspot_stations / calendar / clean_stat
+- MySQL：bikesched 库，含 station_hour / station_info / hotspot_stations / calendar / clean_stat / od_flow（Top 500 OD 流向）
 - 接口账号：`bike` / `bike123456` @ localhost:3306

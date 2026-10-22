@@ -17,8 +17,8 @@
 | 阶段 | 产出 | 规模 |
 |---|---|---|
 | MapReduce 清洗 | HDFS `/user/hadoop/bikeshare/dwd` | 126,648,608 行 / 7.1 GB（保留率 98.18%） |
-| Spark 聚合 | HDFS `/user/hadoop/bikeshare/dws` | 4 张表，共 58 MB |
-| MySQL 入库 | `bikesched` 库 | station_hour 8,685,665 行、station_info 5,000、hotspot_stations 5,000、calendar 83 |
+| Spark 聚合 | HDFS `/user/hadoop/bikeshare/dws` | 6 张表（含 station_hour_dense 供 lag 特征、od_flow 供 OD 流向页） |
+| MySQL 入库 | `bikesched` 库 | 6 张表：station_hour 8,685,665、station_info 5,000、hotspot_stations 5,000、calendar 83、clean_stat、od_flow Top 500 |
 | 质量报告 | `clean_stat` 表 + [docs/data_quality_report.md](data_quality_report.md) | 10 条清洗规则全记录 |
 
 **MySQL 连接信息**（给成员2/3）：
@@ -38,10 +38,10 @@
 
 | 周 | 任务 | 负责 | 依赖 |
 |---|---|---|---|
-| W3 | 基于 `station_hour` 训练预测模型（lr/rf/gbt），结果写入 `predict_result`、`model_eval` | 成员2 | 表已就绪，可直接开始 |
-| W4 | 站点聚类：回填 `station_info.cluster_id` / `cluster_label`，写 `cluster_result` | 成员2 | station_info 已就绪；`cluster_label` 列需先 `ALTER TABLE station_info ADD COLUMN cluster_label VARCHAR(32) DEFAULT NULL AFTER cluster_id;` |
+| W3 | 基于 `station_hour_dense` 做 lag 特征 + 训练预测模型（lr/rf/gbt），结果写入 `predict_result`、`model_eval` | 成员2 | ⚠️ 稠密表待成员1 执行 `densify_station_hour.py`（脚本已就绪，见第三节）；稀疏表也可做但 lag 会错位 |
+| W4 | 站点聚类：回填 `station_info.cluster_id` / `cluster_label`，写 `cluster_result` | 成员2 | station_info 已就绪；cluster_label 列已在 create_tables.sql 中，无需 ALTER |
 | W4 | 调度推荐：写 `rebalance_plan` | 成员2/3 | hotspot_stations 已就绪 |
-| W5 | Flask 后端 + 可视化看板，读 `bikesched` | 成员3 | 接口契约见 [docs/api_contract.md](api_contract.md) |
+| W5 | Flask 后端 + 可视化看板，读 `bikesched` | 成员3 | ⚠️ od_flow 表待成员1 执行 `agg_od_flow.py` + `add_od_flow.sql`（脚本已就绪）；接口契约已更新数据限制（见 api_contract.md） |
 | W6 | PPT + 答辩 | 全员 | — |
 
 ---
@@ -61,6 +61,25 @@ bash etl/mapreduce/run_clean_stat.sh
 # HDFS → CSV → MySQL
 spark-submit --master "local[*]" --driver-memory 2g etl/spark/export_dws.py
 mysql -u bike -pbike123456 --local-infile=1 --default-character-set=utf8mb4 bikesched < sql/load_data.sql
+
+# ---------- W3 初补充（为成员2/3 补数据，不是每次夜跑都需要）----------
+# 【重要】先跑 pilot 验证流程！pilot 用 dwd_pilot/dws_pilot（2 天数据），几分钟出结果
+#  1) pilot smoke test（路径传参即可）
+spark-submit --master "local[*]" --driver-memory 2g etl/spark/agg_od_flow.py \
+  hdfs://localhost:9000/user/hadoop/bikeshare/dwd_pilot \
+  hdfs://localhost:9000/user/hadoop/bikeshare/dws_pilot
+spark-submit --master "local[*]" --driver-memory 4g etl/spark/densify_station_hour.py \
+  hdfs://localhost:9000/user/hadoop/bikeshare/dws_pilot
+#  2) 确认 pilot 输出正常后，跑全量
+spark-submit --master "local[*]" --driver-memory 4g etl/spark/densify_station_hour.py
+spark-submit --master "local[*]" --driver-memory 2g etl/spark/agg_od_flow.py
+#  3) 仅导出 + 入库 od_flow（dense 表不进 MySQL，只为成员2 留 HDFS）
+spark-submit --master "local[*]" --driver-memory 2g etl/spark/export_dws.py
+#  ⚠️ 线上 VM 有已导入数据！用 add_od_flow.sql（增量，不 TRUNCATE 现有表）
+mysql -u bike -pbike123456 --local-infile=1 --default-character-set=utf8mb4 bikesched < sql/add_od_flow.sql
+#  4) 校验
+mysql -u bike -pbike123456 bikesched -e "SELECT COUNT(*) FROM od_flow;"   -- 应为 500
+hdfs dfs -ls hdfs://localhost:9000/user/hadoop/bikeshare/dws/station_hour_dense/ | wc -l   -- 应为 ~81 个 parquet 文件（含 _SUCCESS）
 ```
 
 ## 四、踩坑记录（详见项目记忆）

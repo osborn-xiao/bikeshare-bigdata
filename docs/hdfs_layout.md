@@ -44,16 +44,24 @@ START_TIME,START_LAT,START_LNG,END_TIME,END_LAT,END_LNG,USER_ID,COM_ID
   5. 骑行时长 ∈ [60s, 86400s]
 - 作业成功会上报 Hadoop 计数器（组名 `BikeClean`），供数据质量报告页读取
 
-### dws（Spark SQL 聚合，W2）
-- 格式：Parquet（列式压缩，按 dt 分区）
-- 三张表：
-  1. **station_hour** — 站点 × 小时租还量
+### dws（Spark SQL 聚合 + OD 补充，W2 → W3 初）
+- 格式：Parquet（列式压缩）
+- 共 6 张表：
+  1. **station_hour** — 站点 × 小时租还量（稀疏，仅有行程的小时）
      - `station_id` (geohash 7) | `dt_hour` | `rentals` | `returns` | `net_flow`
-  2. **station_info** — 热点站点信息
+     - **net_flow = rentals − returns（正值=净流出，负值=净流入）**
+  2. **station_hour_dense** — 站点 × 小时稠密表（补零，供成员2 lag 特征工程）
+     - 5000 站点 × 1976 小时 ≈ 988 万行，`repartition(80)` 输出
+     - ⚠️ 仅存 HDFS，不进 MySQL（小时级接口未约定）
+  3. **station_info** — 热点站点信息
      - `station_id` | `lat`（geohash 反解中心纬度）| `lng` | `total_trips`
      - 仅保留 TOP_N=5000 或累计行程 ≥ 200 的网格
-  3. **calendar** — 日历维度
+  4. **hotspot_stations** — 热点站点排名（与 station_info 同口径）
+  5. **calendar** — 日历维度
      - `date` | `weekday` | `is_weekend` | `is_holiday` | `season`
+  6. **od_flow** — OD 流向 Top 500（供 /api/od/top）
+     - `from_station` | `to_station` | `trip_count` | `distance_km`
+     - distance_km 为两 geohash 中心 haversine 距离
 
 ### model（W3/W4）
 - `model/gbt_rentals/` — GBT 租车量预测模型
