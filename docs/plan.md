@@ -248,7 +248,7 @@ Step3 输出调度清单：from_station, to_station, 数量 = min(|富余|, |缺
 |------|------|------|
 | GET | `/api/stations` | 站点列表（坐标、簇、容量） |
 | GET | `/api/overview` | 总览指标 |
-| GET | `/api/heatmap?hour=8` | 指定小时各站需求量 |
+| GET | `/api/heatmap?hour=8&date=2021-06-15` | 指定日期指定小时各站需求量 |
 | GET | `/api/trend?granularity=day\|week\|month` | 需求趋势 |
 | GET | `/api/predict?station_id=&model=gbt` | 预测 vs 真实曲线 |
 | GET | `/api/model/eval` | 三模型指标对比 |
