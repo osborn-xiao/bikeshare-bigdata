@@ -29,7 +29,7 @@
 
 ### W3 初 天气模块 ✅
 - 数据源：open-meteo 历史气象 API（全市单点 22.5431/114.0579，Asia/Shanghai 本地时间）
-- `weather_hour` 表 1,976 行入库（MySQL 第 7 张表 + HDFS `/dws/weather_hour` Parquet）
+- `weather_hour` 表 1,976 行入库（W3 时点的第 7 张表 + HDFS `/dws/weather_hour` Parquet）
 - 实测：气温 17.8~33.2℃ / 湿度 40~100% / 降水 787 小时；level 分布 0=434h、1=755h、2=787h、3=0h
 - 校验通过：`station_hour` 全部 dt_hour 均可命中天气（成员2 join 不丢行）
 

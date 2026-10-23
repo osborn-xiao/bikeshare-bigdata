@@ -83,6 +83,6 @@
 ## 6. 下游交付物
 
 - HDFS：/user/hadoop/bikeshare/dwd（清洗明细，7.1 GB）
-- HDFS：/user/hadoop/bikeshare/dws（聚合结果：station_hour / station_info / hotspot_stations / calendar / od_flow / weather_hour 入 MySQL；station_hour_dense 仅 HDFS）
-- MySQL：bikesched 库 7 张表：station_hour / station_info / hotspot_stations / calendar / clean_stat / od_flow / weather_hour
+- HDFS：/user/hadoop/bikeshare/dws（聚合结果：station_hour / station_info / hotspot_stations / calendar / od_flow / weather_hour 入 MySQL；station_hour_dense / station_edge 仅 HDFS）
+- MySQL：bikesched 库 14 张表：W2/W3 基础 7 张（station_hour / station_info / hotspot_stations / calendar / clean_stat / od_flow / weather_hour）+ W4 结果 7 张（predict_result / model_eval / cluster_result / station_community / community_eval / rebalance_plan / rebalance_eval）
 - 接口账号：`bike` / `bike123456` @ localhost:3306
