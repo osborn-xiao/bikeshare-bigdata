@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""OD 流向 Top 聚合：从 DWD 行程明细按起点站×终点站聚合行程数，计算站点间距离，取 Top 500。
+"""OD 流向聚合：从 DWD 行程明细按起点站×终点站聚合行程数，产出两张表。
 
-供 /api/od/top 接口使用（成员3 的 OD 流向页面）。
-
-输出字段：from_station, to_station, trip_count, distance_km
+1. `dws/od_flow`：Top 500 条带距离的线路，供 /api/od/top 接口使用
+   输出字段：from_station, to_station, trip_count, distance_km
+2. `dws/station_edge`：全量有向边表（约 185 万对），供 ml/community_detection.py
+   构建站点关系网做社区发现
+   输出字段：from_station, to_station, trip_count
 
 用法：
     spark-submit --master "local[*]" agg_od_flow.py [DWD路径] [DWS路径]
@@ -129,8 +131,15 @@ def main():
     (od_with_center.write.mode("overwrite")
                     .parquet(out))
 
+    # ---- 5) 全量有向边表（社区发现的输入，od_all 已 cache 可直接复用）----
+    edge_out = dws_path + "/station_edge"
+    print(">> 写入:", edge_out)
+    (od_all.select("from_station", "to_station", "trip_count")
+           .write.mode("overwrite")
+           .parquet(edge_out))
+
     spark.stop()
-    print(">> OD 聚合完成")
+    print(">> OD 聚合完成（od_flow %d 条 / station_edge %d 条）" % (TOP_N, n_pairs))
 
 
 if __name__ == "__main__":

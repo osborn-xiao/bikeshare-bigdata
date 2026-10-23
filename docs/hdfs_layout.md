@@ -51,7 +51,7 @@ START_TIME,START_LAT,START_LNG,END_TIME,END_LAT,END_LNG,USER_ID,COM_ID
 
 ### dws（Spark SQL 聚合 + OD 补充，W2 → W3 初）
 - 格式：Parquet（列式压缩）
-- 共 7 张表：
+- 共 8 张表：
   1. **station_hour** — 站点 × 小时租还量（稀疏，仅有行程的小时）
      - `station_id` (geohash 7) | `dt_hour` | `rentals` | `returns` | `net_flow`
      - **net_flow = rentals − returns（正值=净流出，负值=净流入）**
@@ -70,6 +70,9 @@ START_TIME,START_LAT,START_LNG,END_TIME,END_LAT,END_LNG,USER_ID,COM_ID
   7. **weather_hour** — 逐小时天气（W3 补充，供成员2 特征 join 与天气展示）
      - `dt_hour` | `temp` | `humidity` | `precipitation` | `wind` | `weather_code` | `weather_level`
      - 1,976 小时完整观测窗口，与 station_hour_dense 严格对齐；已同步导出 MySQL
+  8. **station_edge** — 全量有向 OD 边（供 `ml/community_detection.py` 建关系网做社区发现，成员1 W4 产出）
+     - `from_station` | `to_station` | `trip_count`
+     - 约 185 万对，两端点均属 Top 5000；由 `agg_od_flow.py` 与 od_flow 同批写出（只存 HDFS）
 
 ### model（W3/W4）
 - `model/gbt_rentals/` — GBT 租车量预测模型
