@@ -1,9 +1,26 @@
 # Flask REST API 契约
 
 > 成员3（后端 Flask + 前端 Vue）请先照此接口定义开发。
-> 成员2（算法）在 W3/W4 出结果后按实际数据填充返回字段。
+> 成员2（算法：预测 / KMeans）与成员1（数据工程：骑行社区 / 两套调度）在各自结果产出后按实际数据填充返回字段。
 > 所有接口返回 JSON，`Content-Type: application/json`。
 > 所有时间字段统一 ISO 8601：`2021-05-01T08:00:00`。
+
+## 接口与数据负责人
+
+| 接口 | 数据源表 | 数据提供方 |
+|---|---|---|
+| §1 `/api/stations` | `station_info` | 成员1 已入库；`cluster_id / cluster_label` 由成员2 回填 |
+| §2 `/api/overview` | `station_hour` / `clean_stat` | 成员1 已入库 |
+| §3 `/api/heatmap` | `station_hour` | 成员1 已入库 |
+| §4 `/api/trend` | `station_hour` | 成员1 已入库 |
+| §5 `/api/predict` | `predict_result` | 成员2 |
+| §6 `/api/model/eval` | `model_eval` | 成员2 |
+| §7 `/api/cluster?method=geo` | `cluster_result` | 成员2 |
+| §7 `/api/cluster?method=flow` | `station_community` / `community_eval` | **成员1（已入库，可直接联调）** |
+| §8 `/api/rebalance` | `rebalance_plan` / `rebalance_eval` | **成员1**（脚本已就绪，待成员2 的 `predict_result` 出数） |
+| §9 `/api/station/detail` | `station_info` / `station_hour` + `predict_result` | 成员1 + 成员2 |
+| §10 `/api/od/top` | `od_flow` | 成员1 已入库 |
+| §11 `/api/data/quality` | `clean_stat` | 成员1 已入库 |
 
 ## ⚠️ 数据限制与口径约定（成员3 必须先读）
 
@@ -170,17 +187,29 @@ predictions 覆盖**测试集最近 7 天 × 24 小时**。⚠️ **时间边界
 
 ## 7. 聚类结果
 
-`GET /api/cluster`
+`GET /api/cluster?method=geo`
+
+**Query**：`method`（可选，默认 `geo`）
+
+| 取值 | 数据来源 | 含义 |
+|---|---|---|
+| `geo` | `cluster_result` | KMeans 按「经纬度 + 24 小时需求分布 + 净流出率」划分的**地理簇** |
+| `flow` | `station_community` | 按 OD 骑行流向建图做社区发现得到的**骑行社区** |
+
+**数据提供方**：`geo` → 成员2（KMeans）；`flow` 及模块度 / 社区内流量占比 → **成员1**（Louvain，`ml/community_detection.py` 产出，已入库可联调）。
+
+> ⚠️ `station_community` 中 `community_id = -1`（`community_label = "孤立站点"`）表示该站**不在关系网内**（无有效骑行边或边权低于阈值），不是正常社区。`flow` 图层的 `clusters` 里会出现 `cluster_id = -1` 这一项，前端应单独着色或过滤，不要当作社区画像参与排名。
 
 **Response.data**：
 ```json
 {
-  "k": 4,
+  "method": "flow",
+  "k": 18,
+  "modularity": 0.8353,
+  "intra_flow_ratio": 0.9352,
   "clusters": [
-    {"cluster_id": 0, "label": "全天均衡枢纽", "center_lat": 22.53, "center_lng": 114.03, "station_count": 1230},
-    {"cluster_id": 1, "label": "早出晚归通勤居住", ...},
-    {"cluster_id": 2, "label": "早进晚出商务办公", ...},
-    {"cluster_id": 3, "label": "高校与年轻生活区", ...}
+    {"cluster_id": 0, "label": "社区_00", "center_lat": 22.53, "center_lng": 114.03, "station_count": 1230},
+    {"cluster_id": 1, "label": "社区_01", ...}
   ],
   "station_clusters": [
     {"station_id": "28dfk0m", "cluster_id": 1},
@@ -189,27 +218,54 @@ predictions 覆盖**测试集最近 7 天 × 24 小时**。⚠️ **时间边界
 }
 ```
 
+> `k` 为簇数（`flow` 时即社区数）；`modularity` / `intra_flow_ratio` 仅 `flow` 返回，取自 `community_eval`（`geo` 时可为 `null`）。
+> 上面 `k` / `modularity` / `intra_flow_ratio` 为 VM 实测的 `flow` 值；`clusters` 内各簇的 `station_count` 是示例数值，实际按表统计。
+> ⚠️ `geo` 的 `k` 由成员2 选 K 决定（KMeans），与 `flow` 的 18 个社区没有对应关系。
+> ⚠️ 两种 `method` 的 `cluster_id` **各自编号、互不通用**：前端切换图层时必须整份替换数据，不能拿 `geo` 的 `cluster_id` 去匹配 `flow` 的簇画像。
+> 前端「聚类分析」页提供图层切换：地理簇 vs 骑行社区，用于对比「地理上相邻但互不往来」与「地理上相距但骑行强关联」两种情况。
+
 ---
 
 ## 8. 调度清单
 
-`GET /api/rebalance?date=2021-06-30`
+`GET /api/rebalance?date=2021-06-30&plan_type=optimal`
 
-**Query**：`date`（可选，默认 **2021-06-30**——数据窗口最后一个完整自然日；2021-07-01 只有 00~07 时数据，不宜作为默认）
+**Query**：
+- `date`（可选，默认 **2021-06-30**——数据窗口最后一个完整自然日；2021-07-01 只有 00~07 时数据，不宜作为默认）
+- `plan_type`（可选，默认 `optimal`）
+  - `greedy`：就近贪心配对，缺口站逐个找最近的富余站（基线方案）
+  - `optimal`：最小费用流全局求解，一次性算出总里程最短、缺口覆盖最多的调运方案
+
+**数据提供方**：**成员1**——`ml/rebalance_optimal.py` 一次算出两套方案与对比指标，写入 `rebalance_plan` / `rebalance_eval`；待成员2 的 `predict_result` 就绪后即出数（后端先按下方结构 mock）。
 
 **Response.data**：
 ```json
 {
   "plan_date": "2021-06-30",
-  "total_orders": 156,
+  "plan_type": "optimal",
+  "total_orders": 142,
   "total_bikes": 312,
-  "gap_coverage": 0.78,
+  "total_distance_km": 128.4,
+  "gap_total": 420,
+  "gap_covered": 372,
+  "gap_coverage": 0.886,
   "rebalance_list": [
-    {"from_station": "28dfk0m", "to_station": "28dfk0n", "bike_num": 5, "gap": -12, "distance_km": 0.87},
+    {"from_station": "28dfk0m", "to_station": "28dfk0n", "bike_num": 5, "gap": 12, "distance_km": 0.87},
     ...
+  ],
+  "comparison": [
+    {"plan_type": "greedy",  "total_orders": 156, "total_bikes": 312, "total_distance_km": 151.2, "gap_coverage": 0.780},
+    {"plan_type": "optimal", "total_orders": 142, "total_bikes": 312, "total_distance_km": 128.4, "gap_coverage": 0.886}
   ]
 }
 ```
+
+> 下方为**结构示例（数值为 mock）**，实际读 `rebalance_eval`：成员2 的预测就绪后由成员1 跑 `ml/rebalance_optimal.py` 一次写入两套方案。
+> 两套方案共用**同一个富余池与同一个 3 km 调运上限**，差异只体现在**分配方式**（调度单数、总里程、缺口覆盖率），这三项由 `rebalance_eval` 表提供。
+> `total_distance_km` 是**调运周转量**：`Σ(调运车数 × 线路里程)`，单位为车·公里；不是线路条数×距离。
+> 响应字段与表的映射：`gap_coverage` ← `rebalance_eval.coverage_rate`，`comparison` 由该表 `greedy` / `optimal` 两行拼出。
+> `gap` 口径统一为：`gap(s) = 预测租出量 − 预测还入量`（当日聚合），正值表示缺车。两套方案必须用同一个 `gap` 向量，否则对比无意义。
+> 前端「调度推荐」页用 `plan_type` 切换方案，并在页面下方用条形图并排展示 `comparison` 的三项指标。
 
 ---
 
@@ -240,7 +296,7 @@ predictions 覆盖**测试集最近 7 天 × 24 小时**。⚠️ **时间边界
 }
 ```
 
-> ⚠️ `station.capacity` 恒为 `null`；`load`（当前库存/安全线）原始数据不存在，由 W4 调度模块基于 net_flow 累计推算或给出估算值，前端按估算值展示即可。
+> ⚠️ `station.capacity` 恒为 `null`；`load`（当前库存/安全线）原始数据不存在，由后端基于 `net_flow` 累计估算（无真实库存字段），前端按估算值展示即可。
 > `predict_curve` 读取 `predict_result` 长表后 pivot（同 §5 说明）。
 
 ---
@@ -295,3 +351,4 @@ predictions 覆盖**测试集最近 7 天 × 24 小时**。⚠️ **时间边界
 ## Mock 开发约定（成员3 用）
 
 接口返回字段定义固定如上表。成员3 在成员2 出真实结果前，可自行 mock 同结构的假数据（日期、站点ID、数值可随机但字段名和类型必须一致）。mock 数据建议放在 `backend/mock/` 目录，w5 联调时统一切换到真实数据库。
+注意：§7 `method=flow` 与 §8 的数据由成员1 提供，其中 `station_community` / `community_eval(flow)` **已入库，可直接联调真实数据**；`rebalance_plan` / `rebalance_eval` 需等成员2 的预测结果出来后由成员1 跑一次脚本才会有数据。
