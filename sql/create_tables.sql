@@ -85,28 +85,65 @@ CREATE TABLE predict_result (
   KEY idx_dt (dt_hour)
 ) ENGINE=InnoDB;
 
--- ---------- 8. 调度清单（W4 写入）----------
+-- ---------- 8. 调度清单（W4 成员1 写入；两套方案并存）----------
 DROP TABLE IF EXISTS rebalance_plan;
 CREATE TABLE rebalance_plan (
   plan_date       DATE NOT NULL,
+  plan_type       VARCHAR(8) NOT NULL DEFAULT 'greedy' COMMENT 'greedy=就近贪心配对 / optimal=最小费用流全局最优',
   from_station    VARCHAR(16) NOT NULL,
   to_station      VARCHAR(16) NOT NULL,
   bike_num        INT NOT NULL,
-  gap             INT DEFAULT NULL,        -- 目标站缺口
+  gap             INT DEFAULT NULL,        -- 目标站缺口（正值=缺车）
   distance_km     DOUBLE DEFAULT NULL,
+  PRIMARY KEY (plan_date, plan_type, from_station, to_station),
   KEY idx_plan_date (plan_date),
   KEY idx_from (from_station),
   KEY idx_to (to_station)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB COMMENT='调度清单（贪心 / 最优 两套方案）';
 
--- ---------- 9. 聚类结果（W4 写入）----------
+-- ---------- 8b. 调度方案对比指标（W4 写入，供前端并排展示两套方案）----------
+DROP TABLE IF EXISTS rebalance_eval;
+CREATE TABLE rebalance_eval (
+  plan_date         DATE NOT NULL,
+  plan_type         VARCHAR(8) NOT NULL,
+  gap_total         INT DEFAULT NULL COMMENT '当日总缺口（缺车站缺口之和）',
+  gap_covered       INT DEFAULT NULL COMMENT '实际调入覆盖的缺口量',
+  coverage_rate     DOUBLE DEFAULT NULL COMMENT '缺口覆盖率 = gap_covered / gap_total',
+  total_orders      INT DEFAULT NULL COMMENT '调度单数',
+  total_bikes       INT DEFAULT NULL COMMENT '调度车辆总数',
+  total_distance_km DOUBLE DEFAULT NULL COMMENT '调运里程合计（车·公里）= Σ(调运车数 × 线路里程)',
+  PRIMARY KEY (plan_date, plan_type)
+) ENGINE=InnoDB COMMENT='调度方案对比指标';
+
+-- ---------- 9. 聚类结果（W4 写入；经纬度+需求曲线的 KMeans 划分）----------
 DROP TABLE IF EXISTS cluster_result;
 CREATE TABLE cluster_result (
   station_id    VARCHAR(16) PRIMARY KEY,
   cluster_id    INT NOT NULL,
   cluster_label VARCHAR(32) DEFAULT NULL,
   KEY idx_cluster (cluster_id)
-) ENGINE=InnoDB;
+) ENGINE=InnoDB COMMENT='地理聚类结果（KMeans）';
+
+-- ---------- 9b. 站点网络社区（W4 成员1 写入；OD 骑行图上社区发现）----------
+DROP TABLE IF EXISTS station_community;
+CREATE TABLE station_community (
+  station_id      VARCHAR(16) NOT NULL,
+  community_id    INT NOT NULL,
+  community_label VARCHAR(32) DEFAULT NULL,
+  PRIMARY KEY (station_id),
+  KEY idx_community (community_id)
+) ENGINE=InnoDB COMMENT='按骑行流向划分的站点社区（与 cluster_result 互为对照图层；community_id=-1 表示不在关系网内的孤立站点）';
+
+-- ---------- 9c. 分区质量对比（W4 成员1 写入；同一张 OD 图上比较两种划分）----------
+DROP TABLE IF EXISTS community_eval;
+CREATE TABLE community_eval (
+  method           VARCHAR(8) NOT NULL COMMENT 'geo=地理聚类 / flow=网络社区',
+  community_count  INT DEFAULT NULL,
+  modularity       DOUBLE DEFAULT NULL COMMENT '该划分在 OD 图上的模块度（越高说明社区内连接越紧密）',
+  intra_flow_ratio DOUBLE DEFAULT NULL COMMENT '社区内部骑行量占总骑行量的比例',
+  station_count    INT DEFAULT NULL,
+  PRIMARY KEY (method)
+) ENGINE=InnoDB COMMENT='两种站点划分在同一张 OD 图上的质量对比';
 
 -- ---------- 10. 模型评估（W3/W4 写入）----------
 DROP TABLE IF EXISTS model_eval;
@@ -142,6 +179,9 @@ SET GLOBAL local_infile = 1;
 -- ===== 数据导入 =====
 -- 6 张已产出表用 bash sql/load_data.sh 全量导入（守卫脚本，先校验 CSV 齐全才执行）；
 -- clean_stat 由清洗统计作业入库；
--- od_flow 单表增量用 sql/add_od_flow.sql；weather_hour 单表增量用 sql/add_weather.sql（均不 TRUNCATE 他表）。
--- W3/W4 结果表（predict_result / rebalance_plan / cluster_result / model_eval）由成员2 用
--- MySQL Connector 或 pandas.to_sql 写入。
+-- od_flow 单表增量用 sql/add_od_flow.sql；weather_hour 单表增量用 sql/add_weather.sql（均不 TRUNCATE 他表）；
+-- station_community / community_eval 由 ml/community_detection.py 产出 CSV 后用 sql/add_community.sql 导入。
+-- 已用旧版脚本 / 旧 dump 初始化的库，用 sql/migrate_w4.sql 补 W4 表结构（rebalance_plan 重建，其余 IF NOT EXISTS）。
+-- W3/W4 结果表由成员2 用 MySQL Connector 或 pandas.to_sql 写入：predict_result / model_eval /
+-- cluster_result / station_info 簇字段；由成员1 写入：station_community / community_eval /
+-- rebalance_plan / rebalance_eval（两套调度方案用 plan_type 区分）。
