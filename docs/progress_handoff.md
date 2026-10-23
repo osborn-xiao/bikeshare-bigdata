@@ -1,6 +1,6 @@
 # 项目进度交接
 
-> 更新时间：2026-10-22（W2 结束；W3 初补天气模块）
+> 更新时间：2026-10-23（W2 数据链路完成；W3 初补天气；W4 骑行社区 + 两套调度脚本已实测入库）
 > 负责人：成员1（数据采集与数据工程）
 
 ---
@@ -33,6 +33,14 @@
 - 实测：气温 17.8~33.2℃ / 湿度 40~100% / 降水 787 小时；level 分布 0=434h、1=755h、2=787h、3=0h
 - 校验通过：`station_hour` 全部 dt_hour 均可命中天气（成员2 join 不丢行）
 
+### W4 站点分区与调度（成员1 已完成，VM 实测）
+- `agg_od_flow.py` 全量复跑：过滤后 74,009,555 行程 → 全量有向 OD 边 **1,854,916** 对，已写 HDFS `/dws/station_edge`（od_flow Top 500 同批复跑）
+- `community_detection.py` 全量（成员1 交付）：5000 站点 / 78.4 万条无向边 → **18 个骑行社区**，模块度 **0.8353**、社区内骑行量占比 **0.9352**，已导入 `station_community` 与 `community_eval(flow)`
+- `rebalance_optimal.py`（成员1 交付）用 200 个站的临时预测验证：贪心 **718.6** → 最优 **182.0** 车·公里（**-74.7%**），两者缺口覆盖同为 380/6150（受富余总量限制）；测试数据已清理，两张调度表当前为空
+- `migrate_w4.sql` 已在 VM 执行并复跑验证幂等：补齐 `predict_result` / `model_eval` / `cluster_result` / `station_info.cluster_label` 及 W4 四张表
+- ⏳ `community_eval` 的 `geo` 行等成员2 写完 `cluster_result` 后重跑 `community_detection.py` 自动补上
+- ⏳ `rebalance_plan` / `rebalance_eval` 等成员2 写出 `predict_result` 后跑一次 `rebalance_optimal.py` 即出数（复跑命令见第三节 W4 段）
+
 ### 环境 ✅
 - 虚拟机 Ubuntu：Hadoop 3.3.5 伪分布式 + Spark 3.5.9（local 模式）+ MySQL 8.0.46
 - 磁盘已扩至 118 GB（当前占用约 51%）
@@ -45,9 +53,10 @@
 | 周 | 任务 | 负责 | 依赖 |
 |---|---|---|---|
 | W3 | 基于 `station_hour_dense` 做 lag 特征 + 训练预测模型（lr/rf/gbt），结果写入 `predict_result`、`model_eval` | 成员2 | ⚠️ 稠密表待成员1 执行 `densify_station_hour.py`（脚本已就绪，见第三节）；稀疏表也可做但 lag 会错位 |
-| W4 | 站点聚类：回填 `station_info.cluster_id` / `cluster_label`，写 `cluster_result` | 成员2 | station_info 已就绪；cluster_label 列已在 create_tables.sql 中，无需 ALTER |
-| W4 | 调度推荐：写 `rebalance_plan` | 成员2/3 | hotspot_stations 已就绪 |
-| W5 | Flask 后端 + 可视化看板，读 `bikesched` | 成员3 | ⚠️ od_flow 表待成员1 执行 `agg_od_flow.py` + `add_od_flow.sql`（脚本已就绪）；接口契约已更新数据限制（见 api_contract.md） |
+| W4 | 站点分区①：KMeans 地理聚类 → `cluster_result` + 回填 `station_info.cluster_id / cluster_label` | 成员2 | station_info 已就绪；`cluster_label` 字段已由 `migrate_w4.sql` 补齐；产出后通知成员1 重跑社区脚本补 `community_eval(geo)` 行 |
+| W4 | 站点分区②：Louvain 骑行社区 → `station_community` + `community_eval(flow)` | 成员1 ✅ | 已完成：`/dws/station_edge` 已产出，5000 站 / 18 社区已入库 |
+| W4 | 调度两套方案：就近贪心 / 最小费用流 → `rebalance_plan`（`plan_type=greedy\|optimal`）+ `rebalance_eval` | 成员1 ✅ | 脚本已完成并实测；待成员2 写出 `predict_result` 后跑一次 `ml/rebalance_optimal.py` 即出数 |
+| W5 | Flask 后端 + 可视化看板（含调度页"优化版调度"方案切换与并排对比、聚类页"地理 / 骑行关系"图层切换），读 `bikesched` | 成员3 | ⚠️ od_flow 表待成员1 执行 `agg_od_flow.py` + `add_od_flow.sql`（脚本已就绪）；聚类页 `method=flow` 已可直接联调，调度页两套方案待成员2 预测出数后由成员1 跑脚本；接口契约见 api_contract.md |
 | W6 | PPT + 答辩 | 全员 | — |
 
 ---
@@ -93,6 +102,25 @@ scp collector/weather_csv/shenzhen_weather.csv hadoop@192.168.223.136:/home/hado
 hdfs dfs -mkdir -p /user/hadoop/bikeshare/input/weather && hdfs dfs -put -f /home/hadoop/shenzhen_weather.csv /user/hadoop/bikeshare/input/weather/
 spark-submit --master "local[*]" etl/spark/agg_weather_hour.py   # 自带四重校验，并导出平铺 CSV 到 /home/hadoop/export
 mysql -u bike -pbike123456 --local-infile=1 --default-character-set=utf8mb4 bikesched < sql/add_weather.sql   # 增量，只动 weather_hour
+```
+
+```bash
+# ---------- W4 骑行社区 + 两套调度方案（脚本已就绪，在 VM 上执行）----------
+python3 -m pip install --user -r requirements.txt   # networkx>=2.8 / pymysql / numpy / pandas（VM 无 pip 时先用 get-pip.py 引导）
+
+# ⓪ 已部署库补表结构（旧 init_db.sql / 旧 dump 初始化的库只需跑一次；可重复执行）
+#   补齐 predict_result / model_eval / cluster_result / station_info.cluster_label，以及 W4 的 4 张表
+mysql -u bike -pbike123456 bikesched < sql/migrate_w4.sql
+
+# ① 骑行社区：先确认 agg_od_flow.py 已产出 /dws/station_edge（该脚本同时写 od_flow 与 station_edge）
+spark-submit --master "local[*]" --driver-memory 4g ml/community_detection.py
+mysql -u bike -pbike123456 --local-infile=1 --default-character-set=utf8mb4 bikesched < sql/add_community.sql
+#   导出后 community_eval 共 2 行：flow（Louvain）与 geo（KMeans）；cluster_result 尚未写入时只有 flow 行
+#   若成员2 已跑完 KMeans，重跑本脚本即可自动补 geo 行并打印两种划分的模块度对比
+
+# ② 两套调度方案：读 predict_result → 写 rebalance_plan（greedy / optimal）+ rebalance_eval（2 行）
+python3 ml/rebalance_optimal.py --date 2021-06-30 --model gbt --threshold 5 --max-km 3
+#   ⚠️ 该日无预测时脚本直接报错退出；--threshold 调小可让更多站点参与调度
 ```
 
 ## 四、踩坑记录（详见项目记忆）

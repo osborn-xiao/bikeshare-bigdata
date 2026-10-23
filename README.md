@@ -65,7 +65,7 @@ bike-scheduling-system/          ← 本仓库根目录
 │       ├── agg_od_flow.py               OD 流向 Top 500
 │       ├── agg_weather_hour.py          天气小时表（W3）
 │       └── export_dws.py                HDFS → 平铺 CSV 导出
-├── ml/                          机器学习（W3/W4 填充）
+├── ml/                          机器学习与运筹（W3/W4：成员2 预测+KMeans，成员1 社区发现+调度）
 ├── backend/                     Flask REST API（成员3，W5）
 ├── frontend/                    Vue + ECharts（成员3，W5）
 ├── .gitignore
@@ -76,18 +76,18 @@ bike-scheduling-system/          ← 本仓库根目录
 
 | 成员 | 职责 | 主要目录 |
 |------|------|----------|
-| 成员1（数据工程） | 数据采集、MapReduce 清洗、Spark 聚合、MySQL 入库、数据质量报告 | collector/、etl/ |
-| 成员2（算法） | 特征工程、LR/RF/GBT 训练调参、KMeans 聚类、调度推荐算法 | ml/ |
-| 成员3（系统开发） | Flask 11 个接口、Vue 9 个页面、前后端联调 | backend/、frontend/ |
+| 成员1（数据工程） | 数据采集、MapReduce 清洗、Spark 聚合、MySQL 入库、数据质量报告；站点骑行社区发现（Louvain）+ 两套调度方案（贪心 / 最小费用流） | collector/、etl/、ml/community_detection.py、ml/rebalance_optimal.py |
+| 成员2（算法） | 特征工程、LR/RF/GBT 训练调参、KMeans 地理聚类与簇画像 | ml/ |
+| 成员3（系统开发） | Flask 11 个接口、Vue 9 个页面（含调度页"优化版调度"方案切换与并排对比、聚类页"地理 / 骑行关系"图层切换）、前后端联调 | backend/、frontend/ |
 
 ## 开发计划
 
 | 周次 | 里程碑 | 产出 |
 |------|--------|------|
 | W1 ✅ | 环境 + 数据就绪 | Hadoop/Spark 跑通；82 天数据入 HDFS /user/hadoop/bikeshare/input/ |
-| W2 ⏳ | 清洗 + 聚合 | MapReduce 清洗完成；station_hour / calendar / station_info 生成；数据质量报告 |
-| W3 | 特征工程 + 预测 | LR/RF/GBT 训练调参；RMSE/MAE/R² 出数 |
-| W4 | 聚类 + 调度 | KMeans 分簇；调度清单；结果写入 MySQL |
+| W2 ✅ | 清洗 + 聚合 | MapReduce 清洗完成；station_hour / calendar / station_info 生成；数据质量报告 |
+| W3 | 特征工程 + 预测 | LR/RF/GBT 训练调参；RMSE/MAE/R² 出数（成员2 待启动） |
+| W4 ⏳ | 站点分区 + 调度 | 骑行社区（Louvain）与两套调度脚本已完成并入库；地理聚类（KMeans）待成员2 |
 | W5 | Web 系统 | Flask 全接口；Vue 全页面；联调通过 |
 | W6 | PPT + 答辩 | 项目 PPT、演示流程、仓库整理 |
 
