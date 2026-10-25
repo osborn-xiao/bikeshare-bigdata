@@ -1,0 +1,177 @@
+<script setup>
+import { ref, onMounted, watch, computed } from 'vue'
+import api from '../api'
+import ChartBox from '../components/ChartBox.vue'
+import { ensureMap, geoBase, arcPoints } from '../map'
+import { fmt, fmtKm } from '../palette'
+
+const date = ref('2021-06-30')
+const planType = ref('optimal')
+const data = ref(null)
+const coord = ref({})
+const disp = ref({})
+const err = ref('')
+const tableTab = ref('gap')
+
+onMounted(async () => {
+  await ensureMap()
+  for (const s of await api.stations()) {
+    coord.value[s.station_id] = [s.lng, s.lat]
+    disp.value[s.station_id] = s.display_name || s.station_id
+  }
+  await load()
+})
+
+async function load() {
+  err.value = ''
+  try { data.value = await api.rebalance(date.value, planType.value) }
+  catch (e) { err.value = e.message }
+}
+watch(planType, load)
+watch(date, load)
+
+// gap_list 的 role_label（缺口站 A###/富余站 B###）优先，其次热点站名，最后 id
+const roleLabel = computed(() => {
+  const m = {}
+  for (const g of data.value?.gap_list || []) m[g.station_id] = g.role_label
+  return m
+})
+const nm = (sid) => roleLabel.value[sid] || disp.value[sid] || sid
+
+const mapOption = computed(() => {
+  const d = data.value
+  if (!d?.rebalance_list) return null
+  const involved = new Set()
+  d.rebalance_list.forEach(o => { involved.add(o.from_station); involved.add(o.to_station) })
+  const gapS = new Set(d.rebalance_list.map(o => o.to_station))
+  const froms = new Set(d.rebalance_list.map(o => o.from_station))
+  const lines = d.rebalance_list
+    .filter(o => coord.value[o.from_station] && coord.value[o.to_station])
+    .slice(0, 120)
+    .map(o => ({
+      coords: arcPoints(coord.value[o.from_station], coord.value[o.to_station]),
+      value: o.bike_num,
+      o,
+    }))
+  const maxB = Math.max(1, ...lines.map(l => l.value))
+  return {
+    backgroundColor: 'transparent',
+    tooltip: {
+      trigger: 'item',
+      formatter: (p) => p.seriesType === 'lines'
+        ? `${nm(p.data.o.from_station)} → ${nm(p.data.o.to_station)}<br/>调 ${p.data.o.bike_num} 辆 · ${p.data.o.distance_km.toFixed(2)} km<span style="color:#64748b"> · ${p.data.o.from_station}/${p.data.o.to_station}</span>`
+        : `${nm(p.name)}<span style="color:#64748b"><br/>${p.name}</span>`,
+    },
+    geo: { ...geoBase(), tooltip: { show: false } },
+    series: [
+      {
+        type: 'lines', coordinateSystem: 'geo', polyline: true, zlevel: 2,
+        effect: { show: true, period: 5, trailLength: 0.2, symbolSize: 4, color: '#fbbf24' },
+        lineStyle: { width: 1, opacity: 0.6, curveness: 0 },
+        data: lines.map(l => ({ ...l, lineStyle: { color: '#fbbf24', width: 0.6 + 2.4 * l.value / maxB, opacity: 0.55 } })),
+      },
+      {
+        type: 'scatter', coordinateSystem: 'geo', zlevel: 3, symbolSize: 7,
+        data: [...involved].filter(s => coord.value[s]).map(s => ({
+          name: s, value: coord.value[s],
+          itemStyle: { color: gapS.has(s) && !froms.has(s) ? '#ef4444' : froms.has(s) && !gapS.has(s) ? '#22d3ee' : '#fbbf24' },
+        })),
+      },
+    ],
+  }
+})
+
+const compareOption = computed(() => {
+  const c = data.value?.comparison
+  if (!c?.length) return null
+  const names = { greedy: '就近贪心', optimal: '最小费用流' }
+  const metrics = [
+    { key: 'total_distance_km', name: '调运周转量(车·km)' },
+    { key: 'total_orders', name: '调度单数' },
+    { key: 'gap_coverage', name: '缺口覆盖率' },
+  ]
+  return {
+    backgroundColor: 'transparent',
+    tooltip: {},
+    legend: { top: 0, data: c.map(x => names[x.plan_type]) },
+    grid: { left: 60, right: 24, top: 36, bottom: 30 },
+    xAxis: { type: 'category', data: metrics.map(m => m.name), axisLabel: { interval: 0, fontSize: 11 } },
+    yAxis: { type: 'log', logBase: 10, min: 0.05 },
+    series: c.map((x, i) => ({
+      name: names[x.plan_type], type: 'bar', barGap: '10%',
+      itemStyle: { color: ['#fbbf24', '#34d399'][i] },
+      label: { show: true, position: 'top', color: '#cbd5e1', fontSize: 11,
+        formatter: (p) => { const v = p.value; return v < 1 ? v.toFixed(3) : Math.round(v).toLocaleString() } },
+      data: [x.total_distance_km, x.total_orders, x.gap_coverage],
+    })),
+  }
+})
+</script>
+
+<template>
+  <div>
+    <div class="toolbar">
+      <span>方案日期</span>
+      <input type="date" v-model="date" min="2021-04-11" max="2021-06-30" />
+      <span style="margin-left:14px">分配方式</span>
+      <button class="btn" :class="{ active: planType==='greedy' }" @click="planType='greedy'">就近贪心</button>
+      <button class="btn" :class="{ active: planType==='optimal' }" @click="planType='optimal'">最小费用流</button>
+      <span v-if="data" :class="data.source === 'mock' ? 'tag-mock' : 'tag-db'">
+        {{ data.source === 'mock' ? '调度表待成员2预测出数后由成员1生成，当前为 mock' : '真实调度结果' }}
+      </span>
+      <span style="font-size:11px;color:#475569">红=缺口站 青=富余站 黄=两者皆是 · 弧线粗细=调运量</span>
+    </div>
+    <div v-if="err" class="errorbox">{{ err }}</div>
+    <template v-if="data">
+      <div class="cards">
+        <div class="card"><div class="label">调度单数</div><div class="value">{{ fmt(data.total_orders) }} <small>单</small></div></div>
+        <div class="card"><div class="label">调运总量</div><div class="value">{{ fmt(data.total_bikes) }} <small>辆</small></div></div>
+        <div class="card"><div class="label">调运周转量</div><div class="value">{{ fmtKm(data.total_distance_km) }}</div></div>
+        <div class="card"><div class="label">缺口覆盖率</div><div class="value">{{ (data.gap_coverage * 100).toFixed(1) }}% <small>{{ fmt(data.gap_covered)}}/{{fmt(data.gap_total)}}</small></div></div>
+      </div>
+      <div class="grid-2">
+        <div class="panel">
+          <h3>调运路线地图（前 120 单）</h3>
+          <ChartBox :option="mapOption" height="430px" />
+        </div>
+        <div class="panel">
+          <h3>两套方案并排对比（共用同一缺口池与 3km 上限）</h3>
+          <ChartBox :option="compareOption" height="200px" />
+          <div class="toolbar" style="margin:10px 0 6px">
+            <button class="btn" :class="{ active: tableTab==='gap' }" @click="tableTab='gap'">站点缺口清单</button>
+            <button class="btn" :class="{ active: tableTab==='orders' }" @click="tableTab='orders'">调运明细</button>
+            <span style="font-size:11px;color:#475569">缺口站在前按 gap 降序（A 编号），富余站在后按 |gap| 降序（B 编号）；悬停查看 geohash ID</span>
+          </div>
+          <div class="table-wrap" style="max-height:210px">
+            <table v-if="tableTab==='gap'" class="tbl">
+              <thead><tr><th>站点</th><th>角色</th><th>缺口</th><th>已覆盖</th><th>覆盖进度</th></tr></thead>
+              <tbody>
+                <tr v-for="(g,i) in data.gap_list.slice(0,200)" :key="i" :title="g.station_id">
+                  <td style="text-align:left">{{ g.role_label }}</td>
+                  <td :style="{ color: g.role === 'shortage' ? '#f87171' : '#22d3ee' }">
+                    {{ g.role === 'shortage' ? '缺车' : '富余' }}</td>
+                  <td>{{ g.gap }}</td><td>{{ g.covered }}</td>
+                  <td style="text-align:left;width:90px">
+                    <div style="height:6px;background:#1c2a44;border-radius:3px">
+                      <div :style="{ width: (g.role==='shortage' ? Math.min(100, g.covered/g.gap*100) : Math.min(100, g.covered/-g.gap*100)) + '%', height: '6px', borderRadius: '3px', background: g.role==='shortage' ? '#f87171' : '#22d3ee' }"></div>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <table v-else class="tbl">
+              <thead><tr><th>调出</th><th>调入</th><th>数量</th><th>调入站缺口</th><th>距离</th></tr></thead>
+              <tbody>
+                <tr v-for="(o,i) in data.rebalance_list.slice(0,100)" :key="i" :title="o.from_station + ' → ' + o.to_station">
+                  <td style="text-align:left">{{ nm(o.from_station) }}</td>
+                  <td style="text-align:left">{{ nm(o.to_station) }}</td>
+                  <td>{{ o.bike_num }}</td><td>{{ o.gap }}</td><td>{{ o.distance_km.toFixed(2) }} km</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </template>
+  </div>
+</template>
