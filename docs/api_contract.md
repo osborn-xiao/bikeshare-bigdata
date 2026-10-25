@@ -38,6 +38,22 @@
 
 ---
 
+## 展示名约定（站点怎么显示给用户）
+
+站点是 geohash 虚拟网格，`station_id`（如 `ws10k2m`）只是技术标识，**不能直接作为用户可见主名**；`station_info.name` 目前为空（原始数据没有站名）。各页面按下表生成展示名：
+
+| 场景 | 展示效果 | 生成规则 | 归属 |
+|---|---|---|---|
+| 站点列表 / 地图气泡 / 详情页标题 | `热点站点 0001` | 按 `total_trips` 全站降序排名，4 位补零；写入 `/api/stations` 的 `display_name` | 成员3 后端查询时生成，不存表 |
+| 聚类页 / 社区页 | `通勤居住区-03`、`社区_07-12` | `cluster_label` / `community_label` + 簇内 `total_trips` 降序序号（2 位）；写入 `/api/cluster` 的 `station_clusters[].display_name` | 标签由成员2（KMeans）/ 成员1（Louvain）产出，成员3 拼序号 |
+| 调度页 | `缺口站 A012`、`富余站 B007` | 缺口站按 `gap` 降序编 A001 起；富余站按缺口量绝对值降序编 B001 起；写入 `/api/rebalance` 的 `gap_list[].role_label` | 成员3 生成；`gap` 定义与调度脚本一致 |
+
+- `station_id` 只出现在 tooltip / 详情页"技术信息"栏，与经纬度并列。
+- 标签为空（成员2 聚类未完成）时统一显示 `未聚类`；`community_id = -1` 显示 `孤立站点`，不参与编号。
+- 同一站点在不同页面展示名不同是**预期设计**；`display_name` 不是全局唯一 ID，不能跨页面复用。
+
+---
+
 ## 统一响应包装
 
 ```json
@@ -62,6 +78,7 @@
 ```json
 {
   "station_id": "28dfk0m",
+  "display_name": "热点站点 0001",
   "lat": 22.6539,
   "lng": 114.0065,
   "cluster_id": 2,
@@ -71,7 +88,8 @@
 }
 ```
 
-> `station_id` 为 7 位 geohash 字符串（本项目约定），不是 9 位示例占位符。
+> `station_id` 为 7 位 geohash 字符串（本项目约定），不是 9 位示例占位符；**不要把它当用户可见主名**，主名用 `display_name`。
+> `display_name` 由后端按 `total_trips` 全站降序实时生成：`"热点站点 " + LPAD(ROW_NUMBER() OVER (ORDER BY total_trips DESC, station_id ASC), 4, '0')`，不落库。
 > `cluster_id` / `cluster_label` 在 W4 聚类回填前为 `null`；`capacity` 始终为 `null`（原始数据无车队容量），前端需兜底。
 
 ---
@@ -212,13 +230,14 @@ predictions 覆盖**测试集最近 7 天 × 24 小时**。⚠️ **时间边界
     {"cluster_id": 1, "label": "社区_01", ...}
   ],
   "station_clusters": [
-    {"station_id": "28dfk0m", "cluster_id": 1},
+    {"station_id": "28dfk0m", "display_name": "社区_01-03", "cluster_id": 1},
     ...
   ]
 }
 ```
 
 > `k` 为簇数（`flow` 时即社区数）；`modularity` / `intra_flow_ratio` 仅 `flow` 返回，取自 `community_eval`（`geo` 时可为 `null`）。
+> `station_clusters[].display_name` = 簇标签 + 簇内热度序号（`cluster_label` 用于 `geo`、`community_label` 用于 `flow`），序号按簇内 `total_trips` 降序、2 位补零（`社区_01-03`）；`community_id = -1` 的孤立站点直接显示 `孤立站点`，不编号；标签为空时显示 `未聚类-01` 这类兜底名。
 > 上面 `k` / `modularity` / `intra_flow_ratio` 为 VM 实测的 `flow` 值；`clusters` 内各簇的 `station_count` 是示例数值，实际按表统计。
 > ⚠️ `geo` 的 `k` 由成员2 选 K 决定（KMeans），与 `flow` 的 18 个社区没有对应关系。
 > ⚠️ 两种 `method` 的 `cluster_id` **各自编号、互不通用**：前端切换图层时必须整份替换数据，不能拿 `geo` 的 `cluster_id` 去匹配 `flow` 的簇画像。
@@ -253,6 +272,11 @@ predictions 覆盖**测试集最近 7 天 × 24 小时**。⚠️ **时间边界
     {"from_station": "28dfk0m", "to_station": "28dfk0n", "bike_num": 5, "gap": 12, "distance_km": 0.87},
     ...
   ],
+  "gap_list": [
+    {"station_id": "28dfk0n", "gap": 12, "role": "shortage", "role_label": "缺口站 A012", "covered": 5},
+    {"station_id": "28dfk0m", "gap": -8, "role": "surplus", "role_label": "富余站 B001", "covered": 8},
+    ...
+  ],
   "comparison": [
     {"plan_type": "greedy",  "total_orders": 156, "total_bikes": 312, "total_distance_km": 151.2, "gap_coverage": 0.780},
     {"plan_type": "optimal", "total_orders": 142, "total_bikes": 312, "total_distance_km": 128.4, "gap_coverage": 0.886}
@@ -265,7 +289,9 @@ predictions 覆盖**测试集最近 7 天 × 24 小时**。⚠️ **时间边界
 > `total_distance_km` 是**调运周转量**：`Σ(调运车数 × 线路里程)`，单位为车·公里；不是线路条数×距离。
 > 响应字段与表的映射：`gap_coverage` ← `rebalance_eval.coverage_rate`，`comparison` 由该表 `greedy` / `optimal` 两行拼出。
 > `gap` 口径统一为：`gap(s) = 预测租出量 − 预测还入量`（当日聚合），正值表示缺车。两套方案必须用同一个 `gap` 向量，否则对比无意义。
-> 前端「调度推荐」页用 `plan_type` 切换方案，并在页面下方用条形图并排展示 `comparison` 的三项指标。
+> `gap_list` 是**站点级**清单（包含未被覆盖的缺口站）：`role` = `shortage` / `surplus`；`gap` 与 `plan_type` 无关，`covered` 随方案变化。排序为缺口站在前（按 `gap` 降序）、富余站在后（按缺口量绝对值降序）；`role_label` 的 A/B 编号各自独立、每次按当日数据重排。
+> `gap_list` 由后端生成：按 `date` + 当前模型从 `predict_result` 聚合 `Σ(rentals − returns)`，阈值 5 与 `ml/rebalance_optimal.py` 保持一致；`covered` 从 `rebalance_plan` 按 `plan_type` 汇总。自检：`gap_total` 应等于 `rebalance_eval.gap_total`，不一致以表为准并检查日期 / 模型过滤。
+> 前端「调度推荐」页用 `plan_type` 切换方案；表格展示 `gap_list`（`role_label` 作为站点名）；页面下方用条形图并排展示 `comparison` 的三项指标。
 
 ---
 
@@ -280,6 +306,7 @@ predictions 覆盖**测试集最近 7 天 × 24 小时**。⚠️ **时间边界
 {
   "station": {
     "station_id": "28dfk0m",
+    "display_name": "热点站点 0001",
     "lat": 22.6539, "lng": 114.0065,
     "cluster_id": 1, "cluster_label": "通勤居住区",
     "capacity": null

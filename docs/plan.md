@@ -303,7 +303,7 @@ Step4 输出调运明细，并统计 缺口总量 / 已覆盖缺口 / 覆盖率 
 | GET | `/api/od/top?limit=10` | Top 骑行线路 OD 流向 | `od_flow`（成员1 已入库） |
 | GET | `/api/data/quality` | 数据质量报告（清洗统计） | `clean_stat`（成员1 已入库） |
 
-> 成员3 实现后端时按 `api_contract.md` 的「数据限制与口径约定」处理：`predict_result` 长表 pivot 成宽表、`total_trips` 与 trend 口径差、`cluster_*` 为空时的兜底、`community_id = -1` 孤立站点、mock 约定。
+> 成员3 实现后端时按 `api_contract.md` 的「数据限制与口径约定」「展示名约定」处理：`predict_result` 长表 pivot 成宽表、`total_trips` 与 trend 口径差、`cluster_*` 为空时的兜底、`community_id = -1` 孤立站点、站点展示名（`display_name`）、mock 约定。
 
 ### 7.2 前端页面（Vue + ECharts）
 
@@ -320,6 +320,7 @@ Step4 输出调运明细，并统计 缺口总量 / 已覆盖缺口 / 覆盖率 
 | 模型评估 | 三模型 RMSE/MAE/R² 柱状对比 |
 
 > 9 个页面均由成员3 实现。其中两处新增交互：①「调度推荐」页的**"优化版调度"方案切换**与贪心 / 优化并排对比；②「聚类分析」页的**"地理 / 骑行关系"图层切换**。所需数据由成员1 提供（见 §7.1），`method=flow` 已可直接联调，`rebalance` 待成员2 预测结果出数后由成员1 跑一次脚本。
+> 站点展示名按 `api_contract.md` 的「展示名约定」生成：列表 / 地图用 `热点站点 0001`，聚类页用 `通勤居住区-03`，调度页用 `缺口站 A012` / `富余站 B007`；`station_id`（geohash）只放 tooltip 与详情页技术信息栏，不作为用户可见主名。
 
 ---
 
@@ -356,7 +357,7 @@ Step4 输出调运明细，并统计 缺口总量 / 已覆盖缺口 / 覆盖率 
 
 - 特征工程 Pipeline
 - LR / RF / GBT 训练调参 + RMSE / MAE / R² 评估
-- KMeans 地理聚类 + 簇画像标注（写入 `cluster_result`，回填 `station_info.cluster_id / cluster_label`）
+- KMeans 地理聚类 + 簇画像标注（写入 `cluster_result`，回填 `station_info.cluster_id / cluster_label`；`cluster_label` 用可读中文，如"通勤居住区"）
 - 模型保存到 HDFS、预测结果写入 MySQL（`predict_result` / `model_eval`）
 - **交付物**：Spark MLlib 代码、调参记录、评估报告
 
@@ -364,7 +365,7 @@ Step4 输出调运明细，并统计 缺口总量 / 已覆盖缺口 / 覆盖率 
 
 - Flask REST API（11 个接口）
 - Vue + ECharts 页面开发（9 个页面：大屏、热力图、预测、调度、站点详情、OD 流向、数据质量、聚类、模型评估）
-- 前后端联调
+- 前后端联调；站点展示名按「展示名约定」生成（列表 `热点站点 0001`、聚类 `标签-序号`、调度 `缺口站 A012` / `富余站 B007`），不把 geohash 直接当主名
 - **交付物**：可运行的 Web 系统
 
 ### 三人共同
