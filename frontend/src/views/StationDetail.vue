@@ -101,7 +101,7 @@ const gaugeOption = computed(() => {
       <div class="grid-2">
         <div class="panel"><h3>近 10 日历史租还</h3><ChartBox :option="histOption" height="280px" /></div>
         <div class="panel">
-          <h3>最近一日预测曲线（GBT）
+          <h3>最近一日预测曲线（LR）
             <MockBadge :data="detail.predict_source"
               text-mock="predict_result 空 → mock" text-db="真实预测" />
           </h3>

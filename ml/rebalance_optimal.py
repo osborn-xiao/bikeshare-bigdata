@@ -16,7 +16,7 @@
     rebalance_eval  调度单数 / 调运车数 / 调运里程（车·公里） / 缺口覆盖率
 
 用法：
-    python3 ml/rebalance_optimal.py [--date 2021-06-30] [--model gbt] [--threshold 5] [--max-km 3]
+    python3 ml/rebalance_optimal.py [--date 2021-06-30] [--model lr] [--threshold 5] [--max-km 3]
 依赖：python3 -m pip install --user networkx pymysql numpy
 """
 import argparse
@@ -27,7 +27,7 @@ import networkx as nx
 import pymysql
 
 DEFAULT_DATE = "2021-06-30"     # 数据窗口最后一个完整自然日
-DEFAULT_MODEL = "gbt"
+DEFAULT_MODEL = "lr"
 GAP_THRESHOLD = 5               # |gap| <= 5 辆视为正常波动
 MAX_KM = 3.0                    # 最大调运距离
 COST_SCALE = 1000               # 距离 km → 整数代价 m（network simplex 用整数代价）
@@ -180,7 +180,7 @@ def main():
     ap = argparse.ArgumentParser(description="调度方案求解：贪心 vs 最小费用流")
     ap.add_argument("--date", default=DEFAULT_DATE, help="调度日期，默认 2021-06-30")
     ap.add_argument("--model", default=DEFAULT_MODEL, choices=["lr", "rf", "gbt"],
-                    help="读取哪个模型的预测，默认 gbt")
+                    help="读取哪个模型的预测，默认 lr")
     ap.add_argument("--threshold", type=int, default=GAP_THRESHOLD,
                     help="|gap| 小于等于该值不调度，默认 5")
     ap.add_argument("--max-km", type=float, default=MAX_KM,

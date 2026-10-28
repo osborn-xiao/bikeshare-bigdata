@@ -5,7 +5,7 @@ import ChartBox from '../components/ChartBox.vue'
 
 const stations = ref([])
 const sid = ref('')
-const model = ref('gbt')
+const model = ref('lr')
 const pred = ref(null)
 const err = ref('')
 

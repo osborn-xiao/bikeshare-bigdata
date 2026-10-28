@@ -162,9 +162,9 @@
 
 | 模型 | 说明 |
 |------|------|
-| 线性回归 LR | 可解释基线 |
+| 线性回归 LR | 可解释基线；**实测测试集 RMSE/R² 两个目标均最优，定为默认展示模型** |
 | 随机森林 RF | 非线性，输出特征重要度 |
-| GBT | 主推模型，预期效果最优 |
+| GBT | 非线性基线；实测略逊于 LR（租车 MAE 略低） |
 
 - 调参：`CrossValidator` / `TrainValidationSplit` + ParamGrid
 - 评估指标：**RMSE、MAE、R²**
@@ -223,7 +223,7 @@ Step4 输出调运明细，并统计 缺口总量 / 已覆盖缺口 / 覆盖率 
 ```
 
 - 求解器：`networkx.max_flow_min_cost`（先求最大流保证覆盖量最大，再在其中取费用最小；站点规模 5000、边数万级，单机秒级完成）
-- 两套方案共用同一份 `gap` 向量与同一批富余车，差异只体现在**调运分配方式**
+- 两套方案共用同一份 `gap` 向量与同一个富余池、同一个 3 km 上限，差异只体现在**调运分配方式**；实际调运量可以不同（就近配对可能用不满富余池），所以对比必须看覆盖率与总里程，不能只比调度单数
 - 评估指标：**缺口覆盖率**、**总调度里程**、**调度单数**，写入 `rebalance_eval` 供前端并排对比
 
 ### 5.4 MapReduce 作业
@@ -295,10 +295,10 @@ Step4 输出调运明细，并统计 缺口总量 / 已覆盖缺口 / 覆盖率 
 | GET | `/api/overview` | 总览指标 | `station_hour` / `clean_stat`（成员1 已入库） |
 | GET | `/api/heatmap?hour=8&date=2021-06-15` | 指定日期指定小时各站需求量 | `station_hour`（成员1 已入库） |
 | GET | `/api/trend?granularity=day\|week\|month` | 需求趋势 | `station_hour`（成员1 已入库） |
-| GET | `/api/predict?station_id=&model=gbt` | 预测 vs 真实曲线 | `predict_result`（成员2） |
+| GET | `/api/predict?station_id=&model=lr` | 预测 vs 真实曲线（默认 `model=lr`） | `predict_result`（成员2） |
 | GET | `/api/model/eval` | 三模型指标对比 | `model_eval`（成员2） |
 | GET | `/api/cluster?method=geo\|flow` | 站点分区：`geo` 读 `cluster_result`（KMeans）/ `flow` 读 `station_community`（Louvain），附模块度与社区内流量占比 | `geo` → 成员2；`flow` + `community_eval` → **成员1（flow 已入库，可直接联调）** |
-| GET | `/api/rebalance?date=&plan_type=greedy\|optimal` | 当日调度清单：两套方案 + 并排对比指标 | **成员1**（`ml/rebalance_optimal.py` 一次写两套方案；待成员2 写出 `predict_result` 后出数） |
+| GET | `/api/rebalance?date=&plan_type=greedy\|optimal` | 当日调度清单：两套方案 + 并排对比指标 | **成员1**（`ml/rebalance_optimal.py` 一次写两套方案；2021-06-30 真实数据已入库） |
 | GET | `/api/station/detail?station_id=` | 单站详情（历史租还、预测、簇、负荷） | `station_info` / `station_hour`（成员1）+ `predict_result`（成员2） |
 | GET | `/api/od/top?limit=10` | Top 骑行线路 OD 流向 | `od_flow`（成员1 已入库） |
 | GET | `/api/data/quality` | 数据质量报告（清洗统计） | `clean_stat`（成员1 已入库） |

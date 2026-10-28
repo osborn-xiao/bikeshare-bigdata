@@ -160,15 +160,15 @@ week 时 label 形如 `2021-W18`，month 形如 `2021-05`。
 
 ## 5. 需求预测曲线
 
-`GET /api/predict?station_id=28dfk0m&model=gbt`
+`GET /api/predict?station_id=28dfk0m&model=lr`
 
-**Query**：`station_id`（必填）| `model` = lr | rf | gbt（可选，默认 gbt）
+**Query**：`station_id`（必填）| `model` = lr | rf | gbt（可选，默认 **lr**——成员2 测试集上 LR 两个目标的 RMSE/R² 均最优，见 §6）
 
 **Response.data**：
 ```json
 {
   "station_id": "28dfk0m",
-  "model": "gbt",
+  "model": "lr",
   "predictions": [
     {"dt_hour": "2021-06-28T08:00:00", "pred_rentals": 123, "pred_returns": 98, "actual_rentals": 118, "actual_returns": 102},
     {"dt_hour": "2021-06-28T09:00:00", "pred_rentals": 87, "pred_returns": 105, "actual_rentals": 91, "actual_returns": 110},
@@ -187,15 +187,15 @@ predictions 覆盖**测试集最近 7 天 × 24 小时**。⚠️ **时间边界
 
 `GET /api/model/eval`
 
-**Response.data**：数组（每模型 × 每 target 一条，共 3 模型 × 2 target = 6 条）
+**Response.data**：数组（每模型 × 每 target 一条，共 3 模型 × 2 target = 6 条）。下方为**已入库的真实指标**（2021-06-24~06-30 测试集，滚动一步回测）：
 ```json
 [
-  {"model": "lr",  "target": "rentals", "rmse": 23.4, "mae": 18.2, "r2": 0.71},
-  {"model": "lr",  "target": "returns", "rmse": 21.8, "mae": 16.9, "r2": 0.73},
-  {"model": "rf",  "target": "rentals", "rmse": 15.1, "mae": 11.3, "r2": 0.89},
-  {"model": "rf",  "target": "returns", "rmse": 14.6, "mae": 10.8, "r2": 0.90},
-  {"model": "gbt", "target": "rentals", "rmse": 12.8, "mae": 9.5,  "r2": 0.92},
-  {"model": "gbt", "target": "returns", "rmse": 12.1, "mae": 9.1,  "r2": 0.93}
+  {"model": "lr",  "target": "rentals", "rmse": 6.7204, "mae": 3.4322, "r2": 0.7677},
+  {"model": "lr",  "target": "returns", "rmse": 6.4586, "mae": 3.1937, "r2": 0.8010},
+  {"model": "rf",  "target": "rentals", "rmse": 7.3551, "mae": 3.4673, "r2": 0.7217},
+  {"model": "rf",  "target": "returns", "rmse": 7.3004, "mae": 3.2973, "r2": 0.7457},
+  {"model": "gbt", "target": "rentals", "rmse": 7.1532, "mae": 3.4050, "r2": 0.7368},
+  {"model": "gbt", "target": "returns", "rmse": 7.2406, "mae": 3.2715, "r2": 0.7499}
 ]
 ```
 
@@ -255,7 +255,7 @@ predictions 覆盖**测试集最近 7 天 × 24 小时**。⚠️ **时间边界
   - `greedy`：就近贪心配对，缺口站逐个找最近的富余站（基线方案）
   - `optimal`：最小费用流全局求解，一次性算出总里程最短、缺口覆盖最多的调运方案
 
-**数据提供方**：**成员1**——`ml/rebalance_optimal.py` 一次算出两套方案与对比指标，写入 `rebalance_plan` / `rebalance_eval`；待成员2 的 `predict_result` 就绪后即出数（后端先按下方结构 mock）。
+**数据提供方**：**成员1**——`ml/rebalance_optimal.py` 一次算出两套方案与对比指标，写入 `rebalance_plan` / `rebalance_eval`；`predict_result` 已入库，2021-06-30 两套方案已出真实数据（默认模型 `lr`）。
 
 **Response.data**：
 ```json
@@ -285,7 +285,7 @@ predictions 覆盖**测试集最近 7 天 × 24 小时**。⚠️ **时间边界
 ```
 
 > 下方为**结构示例（数值为 mock）**，实际读 `rebalance_eval`：成员2 的预测就绪后由成员1 跑 `ml/rebalance_optimal.py` 一次写入两套方案。
-> 两套方案共用**同一个富余池与同一个 3 km 调运上限**，差异只体现在**分配方式**（调度单数、总里程、缺口覆盖率），这三项由 `rebalance_eval` 表提供。
+> 两套方案共用**同一个富余池与同一个 3 km 调运上限**，差异只体现在**分配方式**（调度单数、总里程、缺口覆盖率），这三项由 `rebalance_eval` 表提供。**`total_bikes` 两套方案不保证相同**：就近贪心受配对关系限制，可能用不满富余池（VM 实测 2021-06-30 / model=lr：greedy 76,128 辆 / optimal 80,391 辆），因此上方 mock 示例中两行 `total_bikes` 相等仅代表结构，实际以表为准。
 > `total_distance_km` 是**调运周转量**：`Σ(调运车数 × 线路里程)`，单位为车·公里；不是线路条数×距离。
 > 响应字段与表的映射：`gap_coverage` ← `rebalance_eval.coverage_rate`，`comparison` 由该表 `greedy` / `optimal` 两行拼出。
 > `gap` 口径统一为：`gap(s) = 预测租出量 − 预测还入量`（当日聚合），正值表示缺车。两套方案必须用同一个 `gap` 向量，否则对比无意义。

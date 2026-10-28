@@ -1,6 +1,6 @@
 # 项目进度交接
 
-> 更新时间：2026-10-28（W2 数据链路、W4 分区与调度脚本、W5 前后端代码均已就绪；成员2 结果包已交付并校验，待导入 VM 后联调）
+> 更新时间：2026-10-28（W2 数据链路、W4 分区与调度、W5 前后端代码均已就绪；成员2 结果包已导入 VM 并完成真实跑数，进入联调阶段）
 > 负责人：成员1（数据采集与数据工程）
 
 ---
@@ -35,12 +35,11 @@
 
 ### W4 站点分区与调度（成员1 已完成，VM 实测）
 - `agg_od_flow.py` 全量复跑：过滤后 74,009,555 行程 → 全量有向 OD 边 **1,854,916** 对，已写 HDFS `/dws/station_edge`（od_flow Top 500 同批复跑）
-- `community_detection.py` 全量（成员1 交付）：5000 站点 / 78.4 万条无向边 → **18 个骑行社区**，模块度 **0.8353**、社区内骑行量占比 **0.9352**，已导入 `station_community` 与 `community_eval(flow)`
-- `rebalance_optimal.py`（成员1 交付）用 200 个站的临时预测验证：贪心 **718.6** → 最优 **182.0** 车·公里（**-74.7%**），两者缺口覆盖同为 380/6150（受富余总量限制）；测试数据已清理，两张调度表当前为空
+- ✅ 成员2 结果包已交付、校验并**导入 VM**（导入耗时 22m20s）：`predict_result` **5,040,000 行**（5000 站 × 168 小时 × 3 模型 × 2 目标，2021-06-24~06-30）、`model_eval` **6 行**、`cluster_result` **5000 行 / 4 类簇**，`station_info` 簇字段全部回填（clustered=5000），SHA256 全部一致
+- ✅ `community_detection.py` 全量（成员1 交付）：5000 站点 / 78.4 万条无向边 → **骑行社区 18 个**，模块度 **0.8353**、社区内骑行量占比 **0.9352**；同图对比 KMeans 地理簇 4 个：模块度 **0.1528**、簇内骑行占比 **0.4168**。`station_community` 与 `community_eval`（flow + geo 两行）均已入库
+- ✅ `rebalance_optimal.py`（成员1 交付）用真实预测跑 2021-06-30（**model=lr** / threshold=5 / 3 km）：缺口站 2439（缺口 118,684）、富余站 1733（可调 83,027）、可配对边 258,708；**贪心** 2430 单 / 76,128 辆 / 62,179.8 车·公里 / 覆盖率 **64.14%**；**最优** 3063 单 / 80,391 辆 / 53,561.1 车·公里 / 覆盖率 **67.74%**；里程 **-13.9%**、覆盖率 **+3.59pp**。`rebalance_plan` 5493 行（greedy 2430 + optimal 3063）、`rebalance_eval` 2 行
 - `migrate_w4.sql` 已在 VM 执行并复跑验证幂等：补齐 `predict_result` / `model_eval` / `cluster_result` / `station_info.cluster_label` 及 W4 四张表
-- ✅ 成员2 结果包已交付并校验：`predict_result.csv` 5,040,000 行（5000 站 × 168 小时 × 3 模型 × 2 目标，2021-06-24~06-30）、`model_eval.csv` 6 行、`cluster_result.csv` 5000 行 / 4 类簇，SHA256 全部一致
-- ⏳ 结果包待导入 VM：`sql/add_ml_results.sql`（新增）→ 回填 `station_info` 簇字段；导入后重跑 `community_detection.py` 补 `geo` 行
-- ⏳ `rebalance_plan` / `rebalance_eval` 待 `predict_result` 入库后跑一次 `rebalance_optimal.py` 即出数（复跑命令见第三节 W4 段）
+- ⏳ 仅剩联调：成员3 切到真实库，确认 9 个页面的 `source` 徽标由 mock 变 db（重点：预测页 168 小时、聚类 geo/flow、调度两方案对比与 gap_list）
 
 ### 环境 ✅
 - 虚拟机 Ubuntu：Hadoop 3.3.5 伪分布式 + Spark 3.5.9（local 模式）+ MySQL 8.0.46
@@ -53,11 +52,11 @@
 
 | 周 | 任务 | 负责 | 依赖 |
 |---|---|---|---|
-| W3 | 基于 `station_hour_dense` 做 lag 特征 + 训练预测模型（lr/rf/gbt），结果写入 `predict_result`、`model_eval` | 成员2 ✅ | 结果包已交付（5,040,000 行预测 + 6 行评估）；成员1 用 `sql/add_ml_results.sql` 导入 |
-| W4 | 站点分区①：KMeans 地理聚类 → `cluster_result` + 回填 `station_info.cluster_id / cluster_label` | 成员2 ✅ | 结果包已交付（5000 行 / 4 类簇）；导入后由成员1 重跑社区脚本补 `community_eval(geo)` 行 |
+| W3 | 基于 `station_hour_dense` 做 lag 特征 + 训练预测模型（lr/rf/gbt），结果写入 `predict_result`、`model_eval` | 成员2 ✅ | 结果包已交付（5,040,000 行预测 + 6 行评估）；成员1 已用 `sql/add_ml_results.sql` 导入 VM |
+| W4 | 站点分区①：KMeans 地理聚类 → `cluster_result` + 回填 `station_info.cluster_id / cluster_label` | 成员2 ✅ | 结果包已交付（5000 行 / 4 类簇）；已导入并回填，`community_eval(geo)` 行已补 |
 | W4 | 站点分区②：Louvain 骑行社区 → `station_community` + `community_eval(flow)` | 成员1 ✅ | 已完成：`/dws/station_edge` 已产出，5000 站 / 18 社区已入库 |
-| W4 | 调度两套方案：就近贪心 / 最小费用流 → `rebalance_plan`（`plan_type=greedy\|optimal`）+ `rebalance_eval` | 成员1 ✅ | 脚本已完成并实测；`predict_result` 导入后跑一次 `ml/rebalance_optimal.py` 即出数 |
-| W5 | Flask 后端 + 可视化看板（含调度页"优化版调度"方案切换与并排对比、聚类页"地理 / 骑行关系"图层切换），读 `bikesched` | 成员3 ✅ | 代码已提交（11 接口 + 9 页面，表为空时自动 mock 兜底）；待成员1 导入真实结果后联调，确认 mock 徽标全部变为 db |
+| W4 | 调度两套方案：就近贪心 / 最小费用流 → `rebalance_plan`（`plan_type=greedy\|optimal`）+ `rebalance_eval` | 成员1 ✅ | 已完成：2021-06-30 真实跑数，`rebalance_plan` 5493 行 / `rebalance_eval` 2 行 |
+| W5 | Flask 后端 + 可视化看板（含调度页"优化版调度"方案切换与并排对比、聚类页"地理 / 骑行关系"图层切换），读 `bikesched` | 成员3 ✅ | 代码已提交（11 接口 + 9 页面，表为空时自动 mock 兜底）；真实结果已全部入库，待成员3 切库联调确认 mock 徽标变 db |
 | W6 | PPT + 答辩 | 全员 | — |
 
 ---
@@ -115,7 +114,7 @@ mysql -u bike -pbike123456 bikesched < sql/migrate_w4.sql
 
 # ① 成员2 算法结果入库（3 个 CSV 先 scp 到 /home/hadoop/export/）
 #    predict_result.csv 5,040,000 行 / model_eval.csv 6 行 / cluster_result.csv 5000 行
-#    只 TRUNCATE 这 3 张结果表，并回填 station_info 簇字段；5M 行导入约需数分钟
+#    只 TRUNCATE 这 3 张结果表，并回填 station_info 簇字段；5M 行带主键+两个二级索引导入实测 22 分钟，属正常（不要中断）
 mysql -u bike -pbike123456 --local-infile=1 --default-character-set=utf8mb4 bikesched < sql/add_ml_results.sql
 
 # ② 骑行社区：先确认 agg_od_flow.py 已产出 /dws/station_edge（该脚本同时写 od_flow 与 station_edge）
@@ -125,7 +124,7 @@ mysql -u bike -pbike123456 --local-infile=1 --default-character-set=utf8mb4 bike
 #   重跑本脚本即可打印两种划分在同一张 OD 图上的模块度对比
 
 # ③ 两套调度方案：读 predict_result → 写 rebalance_plan（greedy / optimal）+ rebalance_eval（2 行）
-python3 ml/rebalance_optimal.py --date 2021-06-30 --model gbt --threshold 5 --max-km 3
+python3 ml/rebalance_optimal.py --date 2021-06-30 --model lr --threshold 5 --max-km 3
 #   ⚠️ 该日无预测时脚本直接报错退出；--threshold 调小可让更多站点参与调度
 ```
 
@@ -134,4 +133,13 @@ python3 ml/rebalance_optimal.py --date 2021-06-30 --model gbt --threshold 5 --ma
 - `night_run.sh` 严禁重复启动：多个实例会互删输出目录并留下 GB 级 shuffle 残留
 - 磁盘占用 >90% 会触发 NodeManager 健康保护，新作业永久卡在 ACCEPTED
 - MySQL 导入大表先删索引、导完再建（868 万行 25 分钟 → 5 分钟）
+- VM 上 `innodb_buffer_pool_size` 只有默认 128MB，而 `station_hour` 数据 568MB + 索引；大屏/趋势/热力图的全表聚合会走二级索引逐行回表，单次要 2~5 分钟（前端 120s 超时）。补两个覆盖索引即可（VM 已建，新环境务必执行）：
+```sql
+ALTER TABLE station_hour
+  ADD INDEX idx_dt_rh (dt_hour, rentals, returns),
+  ADD INDEX idx_station_dt_rh (station_id, dt_hour, rentals, returns);
+ANALYZE TABLE station_hour;
+```
+- 建索引时若长时间停在 `Waiting for table metadata lock`，是前面堆积的长查询占着 MDL，用 `SHOW FULL PROCESSLIST` 找到 `Time` 很大的 SELECT 后 `KILL <id>`，ALTER 立刻继续
+- 后端 `trend` 与热力图矩阵已加 24h 内存缓存、`/api/sources` 的行数统计缓存 10 分钟；**重启 Flask 后首次访问趋势/热力图仍要等 1~3 分钟（冷缓存），演示前先手动预热一次**
 - Windows 主机挂夜前把电源设为"从不睡眠"
