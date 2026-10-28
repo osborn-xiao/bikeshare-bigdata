@@ -1,6 +1,6 @@
 # 项目进度交接
 
-> 更新时间：2026-10-23（W2 数据链路完成；W3 初补天气；W4 骑行社区 + 两套调度脚本已实测入库）
+> 更新时间：2026-10-28（W2 数据链路、W4 分区与调度脚本、W5 前后端代码均已就绪；成员2 结果包已交付并校验，待导入 VM 后联调）
 > 负责人：成员1（数据采集与数据工程）
 
 ---
@@ -38,8 +38,9 @@
 - `community_detection.py` 全量（成员1 交付）：5000 站点 / 78.4 万条无向边 → **18 个骑行社区**，模块度 **0.8353**、社区内骑行量占比 **0.9352**，已导入 `station_community` 与 `community_eval(flow)`
 - `rebalance_optimal.py`（成员1 交付）用 200 个站的临时预测验证：贪心 **718.6** → 最优 **182.0** 车·公里（**-74.7%**），两者缺口覆盖同为 380/6150（受富余总量限制）；测试数据已清理，两张调度表当前为空
 - `migrate_w4.sql` 已在 VM 执行并复跑验证幂等：补齐 `predict_result` / `model_eval` / `cluster_result` / `station_info.cluster_label` 及 W4 四张表
-- ⏳ `community_eval` 的 `geo` 行等成员2 写完 `cluster_result` 后重跑 `community_detection.py` 自动补上
-- ⏳ `rebalance_plan` / `rebalance_eval` 等成员2 写出 `predict_result` 后跑一次 `rebalance_optimal.py` 即出数（复跑命令见第三节 W4 段）
+- ✅ 成员2 结果包已交付并校验：`predict_result.csv` 5,040,000 行（5000 站 × 168 小时 × 3 模型 × 2 目标，2021-06-24~06-30）、`model_eval.csv` 6 行、`cluster_result.csv` 5000 行 / 4 类簇，SHA256 全部一致
+- ⏳ 结果包待导入 VM：`sql/add_ml_results.sql`（新增）→ 回填 `station_info` 簇字段；导入后重跑 `community_detection.py` 补 `geo` 行
+- ⏳ `rebalance_plan` / `rebalance_eval` 待 `predict_result` 入库后跑一次 `rebalance_optimal.py` 即出数（复跑命令见第三节 W4 段）
 
 ### 环境 ✅
 - 虚拟机 Ubuntu：Hadoop 3.3.5 伪分布式 + Spark 3.5.9（local 模式）+ MySQL 8.0.46
@@ -52,11 +53,11 @@
 
 | 周 | 任务 | 负责 | 依赖 |
 |---|---|---|---|
-| W3 | 基于 `station_hour_dense` 做 lag 特征 + 训练预测模型（lr/rf/gbt），结果写入 `predict_result`、`model_eval` | 成员2 | ⚠️ 稠密表待成员1 执行 `densify_station_hour.py`（脚本已就绪，见第三节）；稀疏表也可做但 lag 会错位 |
-| W4 | 站点分区①：KMeans 地理聚类 → `cluster_result` + 回填 `station_info.cluster_id / cluster_label` | 成员2 | station_info 已就绪；`cluster_label` 字段已由 `migrate_w4.sql` 补齐；产出后通知成员1 重跑社区脚本补 `community_eval(geo)` 行 |
+| W3 | 基于 `station_hour_dense` 做 lag 特征 + 训练预测模型（lr/rf/gbt），结果写入 `predict_result`、`model_eval` | 成员2 ✅ | 结果包已交付（5,040,000 行预测 + 6 行评估）；成员1 用 `sql/add_ml_results.sql` 导入 |
+| W4 | 站点分区①：KMeans 地理聚类 → `cluster_result` + 回填 `station_info.cluster_id / cluster_label` | 成员2 ✅ | 结果包已交付（5000 行 / 4 类簇）；导入后由成员1 重跑社区脚本补 `community_eval(geo)` 行 |
 | W4 | 站点分区②：Louvain 骑行社区 → `station_community` + `community_eval(flow)` | 成员1 ✅ | 已完成：`/dws/station_edge` 已产出，5000 站 / 18 社区已入库 |
-| W4 | 调度两套方案：就近贪心 / 最小费用流 → `rebalance_plan`（`plan_type=greedy\|optimal`）+ `rebalance_eval` | 成员1 ✅ | 脚本已完成并实测；待成员2 写出 `predict_result` 后跑一次 `ml/rebalance_optimal.py` 即出数 |
-| W5 | Flask 后端 + 可视化看板（含调度页"优化版调度"方案切换与并排对比、聚类页"地理 / 骑行关系"图层切换），读 `bikesched` | 成员3 | ⚠️ od_flow 表待成员1 执行 `agg_od_flow.py` + `add_od_flow.sql`（脚本已就绪）；聚类页 `method=flow` 已可直接联调，调度页两套方案待成员2 预测出数后由成员1 跑脚本；接口契约见 api_contract.md |
+| W4 | 调度两套方案：就近贪心 / 最小费用流 → `rebalance_plan`（`plan_type=greedy\|optimal`）+ `rebalance_eval` | 成员1 ✅ | 脚本已完成并实测；`predict_result` 导入后跑一次 `ml/rebalance_optimal.py` 即出数 |
+| W5 | Flask 后端 + 可视化看板（含调度页"优化版调度"方案切换与并排对比、聚类页"地理 / 骑行关系"图层切换），读 `bikesched` | 成员3 ✅ | 代码已提交（11 接口 + 9 页面，表为空时自动 mock 兜底）；待成员1 导入真实结果后联调，确认 mock 徽标全部变为 db |
 | W6 | PPT + 答辩 | 全员 | — |
 
 ---
@@ -112,13 +113,18 @@ python3 -m pip install --user -r requirements.txt   # networkx>=2.8 / pymysql / 
 #   补齐 predict_result / model_eval / cluster_result / station_info.cluster_label，以及 W4 的 4 张表
 mysql -u bike -pbike123456 bikesched < sql/migrate_w4.sql
 
-# ① 骑行社区：先确认 agg_od_flow.py 已产出 /dws/station_edge（该脚本同时写 od_flow 与 station_edge）
+# ① 成员2 算法结果入库（3 个 CSV 先 scp 到 /home/hadoop/export/）
+#    predict_result.csv 5,040,000 行 / model_eval.csv 6 行 / cluster_result.csv 5000 行
+#    只 TRUNCATE 这 3 张结果表，并回填 station_info 簇字段；5M 行导入约需数分钟
+mysql -u bike -pbike123456 --local-infile=1 --default-character-set=utf8mb4 bikesched < sql/add_ml_results.sql
+
+# ② 骑行社区：先确认 agg_od_flow.py 已产出 /dws/station_edge（该脚本同时写 od_flow 与 station_edge）
 spark-submit --master "local[*]" --driver-memory 4g ml/community_detection.py
 mysql -u bike -pbike123456 --local-infile=1 --default-character-set=utf8mb4 bikesched < sql/add_community.sql
-#   导出后 community_eval 共 2 行：flow（Louvain）与 geo（KMeans）；cluster_result 尚未写入时只有 flow 行
-#   若成员2 已跑完 KMeans，重跑本脚本即可自动补 geo 行并打印两种划分的模块度对比
+#   导出后 community_eval 共 2 行：flow（Louvain）与 geo（KMeans）；cluster_result 已导入时自动补 geo 行
+#   重跑本脚本即可打印两种划分在同一张 OD 图上的模块度对比
 
-# ② 两套调度方案：读 predict_result → 写 rebalance_plan（greedy / optimal）+ rebalance_eval（2 行）
+# ③ 两套调度方案：读 predict_result → 写 rebalance_plan（greedy / optimal）+ rebalance_eval（2 行）
 python3 ml/rebalance_optimal.py --date 2021-06-30 --model gbt --threshold 5 --max-km 3
 #   ⚠️ 该日无预测时脚本直接报错退出；--threshold 调小可让更多站点参与调度
 ```
