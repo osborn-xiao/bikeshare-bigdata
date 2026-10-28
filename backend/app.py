@@ -1,8 +1,9 @@
 """Flask REST API —— 契约见 docs/api_contract.md，字段/口径与其严格一致。
 
 数据源：本地 MariaDB/MySQL `bikesched` 库（成员1 分发包导入）。
-成员2 未出数的接口（predict/model_eval/cluster geo/rebalance）在对应表
-为空时自动降级为 mocks.py 的确定性 mock，出数后无需改代码自动切换。
+真实结果（predict/model_eval/cluster/rebalance）已入库；若换到空库，上述接口
+在对应表为空时自动降级为 mocks.py 的确定性 mock，出数后无需改代码自动切换。
+默认模型为 lr（测试集 RMSE/R² 最优）。
 """
 import datetime as dt
 import time
@@ -114,6 +115,7 @@ def heatmap():
         by_hour = {h: [] for h in range(24)}
         for r in query("SELECT station_id, HOUR(dt_hour) h, "
                        "AVG(rentals + returns) d FROM station_hour "
+                       "FORCE INDEX (idx_station_dt_rh) "
                        "GROUP BY station_id, h"):
             p = pos.get(r["station_id"])
             if p:
@@ -133,13 +135,16 @@ def trend():
     fmt = {"day": "%Y-%m-%d", "week": "%x-W%v", "month": "%Y-%m"}.get(g)
     if not fmt:
         return err("granularity 仅支持 day|week|month")
-    rows = query(
-        f"SELECT DATE_FORMAT(dt_hour, '{fmt}') label, SUM(rentals) rentals, "
-        "SUM(returns) returns, SUM(rentals - returns) net_flow "
-        "FROM station_hour GROUP BY label ORDER BY label")
-    return ok([{"label": r["label"], "rentals": int(r["rentals"]),
-                "returns": int(r["returns"]), "net_flow": int(r["net_flow"])}
-               for r in rows])
+    def calc():
+        rows = query(
+            f"SELECT DATE_FORMAT(dt_hour, '{fmt}') label, SUM(rentals) rentals, "
+            "SUM(returns) returns, SUM(rentals - returns) net_flow "
+            "FROM station_hour GROUP BY label ORDER BY label")
+        return [{"label": r["label"], "rentals": int(r["rentals"]),
+                 "returns": int(r["returns"]), "net_flow": int(r["net_flow"])}
+                for r in rows]
+    # 9.1M 行聚合在低速虚拟磁盘上要 1~2 分钟，结果静态，按粒度缓存 24h
+    return ok(cached(f"trend:{g}", 24 * 3600, calc))
 
 
 # ---------- 5. 需求预测曲线 ----------
@@ -172,7 +177,7 @@ def predict():
     sid = request.args.get("station_id")
     if not sid:
         return err("station_id 必填")
-    model = request.args.get("model", "gbt")
+    model = request.args.get("model", "lr")
     if model not in ("lr", "rf", "gbt"):
         return err("model 仅支持 lr|rf|gbt")
     preds, mocked = _predict_station(sid, model)
@@ -279,9 +284,13 @@ def cluster():
         rows = real or _mock_geo(query(
             "SELECT station_id, lat, lng, total_trips FROM station_info"))
         disp, clusters = _cluster_pack(rows, "geo")
+        ev = query("SELECT * FROM community_eval WHERE method = 'geo'")
+        e = ev[0] if ev else None
         return {
             "method": "geo", "k": len(clusters),
-            "modularity": None, "intra_flow_ratio": None,
+            "modularity": float(e["modularity"]) if e and e["modularity"] is not None else None,
+            "intra_flow_ratio": (float(e["intra_flow_ratio"])
+                                 if e and e["intra_flow_ratio"] is not None else None),
             "clusters": clusters,
             "station_clusters": [{"station_id": r["station_id"],
                                   "cluster_id": r["cluster_id"],
@@ -364,7 +373,7 @@ def _gap_list(deficit, surplus, cov_in, cov_out):
 def rebalance():
     date = request.args.get("date", config.LAST_FULL_DAY)
     plan_type = request.args.get("plan_type", "optimal")
-    model = request.args.get("model", "gbt")
+    model = request.args.get("model", "lr")
     if plan_type not in ("greedy", "optimal"):
         return err("plan_type 仅支持 greedy|optimal")
     if model not in ("lr", "rf", "gbt"):
@@ -471,7 +480,7 @@ def station_detail():
         "SELECT DATE(dt_hour) d, SUM(rentals) rentals, SUM(returns) returns "
         "FROM station_hour WHERE station_id = %s GROUP BY d ORDER BY d DESC LIMIT 10",
         (sid,))
-    preds, mocked = _predict_station(sid, "gbt")
+    preds, mocked = _predict_station(sid, "lr")
     curve = [{"dt_hour": p["dt_hour"], "pred_rentals": p["pred_rentals"],
               "pred_returns": p["pred_returns"]} for p in preds]
     # load 为估算值：基准库存取日均流量的一半，近 48h 按 net_flow 累计调整
@@ -551,10 +560,13 @@ def sources():
     """数据来源实时状态（不缓存）：前端顶栏与页面徽标据此标注 mock/真实，
     也方便联调时直接 curl 检查哪些接口还在用 mock。"""
     def count(table):
-        try:
-            return int(query(f"SELECT COUNT(*) n FROM {table}")[0]["n"])
-        except Exception:
-            return 0
+        # COUNT(*) 对 5M 行表要十几秒，而前端会轮询本接口；缓存 10 分钟足够
+        def one():
+            try:
+                return int(query(f"SELECT COUNT(*) n FROM {table}")[0]["n"])
+            except Exception:
+                return 0
+        return cached(f"src_count:{table}", 600, one)
     n_pred, n_eval = count("predict_result"), count("model_eval")
     n_geo, n_flow = count("cluster_result"), count("station_community")
     n_plan, n_rbeval = count("rebalance_plan"), count("rebalance_eval")
