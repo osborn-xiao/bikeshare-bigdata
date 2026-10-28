@@ -26,3 +26,7 @@ Thumbs.db
 # ===== 数据分发包（给队友发的 dump/parquet，超过 100MB 无法进 GitHub）=====
 data_packages/
 sql/bikesched_full_data.sql
+
+# ===== 本机开发环境（不入库）=====
+dev_scripts/
+frontend/node_modules/
