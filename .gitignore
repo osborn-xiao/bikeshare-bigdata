@@ -6,6 +6,9 @@ collector/raw_csv/
 
 # ===== Python 虚拟环境与缓存 =====
 .venv/
+.runtime/
+.runtime-linux/
+artifacts/
 __pycache__/
 *.pyc
 

@@ -1,0 +1,2 @@
+# Keep the WSL launcher executable by bash after a Windows checkout.
+scripts/run_member2_wsl.sh text eol=lf
