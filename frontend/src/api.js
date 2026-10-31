@@ -22,4 +22,5 @@ export default {
   stationDetail: (station_id) => http.get('/station/detail', { params: { station_id } }),
   odTop: (limit) => http.get('/od/top', { params: { limit } }),
   dataQuality: () => http.get('/data/quality'),
+  search: (q, type, page, size) => http.get('/search', { params: { q, type, page, size } }),
 }

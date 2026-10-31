@@ -597,6 +597,9 @@ def sources():
         {"route": "/model", "name": "模型评估",
          "status": "db" if n_eval else "mock",
          "tables": {"model_eval": f"{n_eval} 行 · 成员2"}},
+        {"route": "/search", "name": "数据检索",
+         "status": "db" if _es_ping() else "mock",
+         "tables": {"bikesched_station_hour(ES)": "成员1"}},
     ]
     return ok({
         "pages": pages,
@@ -606,6 +609,104 @@ def sources():
                        "cluster_result": n_geo, "station_community": n_flow,
                        "rebalance_plan": n_plan, "rebalance_eval": n_rbeval},
     })
+
+
+# ---------- 12. 数据检索（W6 增强 F2，Elasticsearch，成员1）----------
+# 契约 docs/api_contract.md §12：本接口不做 mock 兜底，ES 不可用 → code=1 + HTTP 503。
+# ES 走 SSH 隧道 9200（etl/es/ 下有部署、同步脚本与 es_deploy.md）。
+
+_SEARCH_INDEX = {"hour": "bikesched_station_hour", "od": "bikesched_od"}
+_es_client = None
+
+
+def _es():
+    """懒加载 ES 客户端：缺依赖/连不上都不影响其余接口。"""
+    global _es_client
+    if _es_client is None:
+        import os
+        from elasticsearch import Elasticsearch
+        _es_client = Elasticsearch(
+            os.getenv("BIKESCHED_ES_URL", "http://127.0.0.1:9200"),
+            request_timeout=int(os.getenv("BIKESCHED_ES_TIMEOUT", "5")))
+    return _es_client
+
+
+def _es_ping():
+    def ping():
+        try:
+            return bool(_es().info())
+        except Exception:
+            return False
+    return cached("es_ping", 60, ping)
+
+
+@app.get("/api/search")
+def search():
+    import os
+
+    from search_dict import parse_query
+
+    q = (request.args.get("q") or "").strip()
+    if not q:
+        return err("缺少关键词 q")
+    typ = request.args.get("type", "hour")
+    if typ not in _SEARCH_INDEX:
+        return err("type 仅支持 hour | od")
+    try:
+        page = max(1, int(request.args.get("page", "1")))
+        size = min(100, max(1, int(request.args.get("size", "20"))))
+    except ValueError:
+        return err("page/size 必须是整数")
+
+    pq = parse_query(q)
+    text_fields = (["display_name^3", "station_id^2"] if typ == "hour"
+                   else ["from_name^3", "to_name^3",
+                         "from_station^2", "to_station^2"])
+    must = ({"query_string": {"query": pq["text"], "fields": text_fields,
+                              "default_operator": "AND"}}
+            if pq["text"] else {"match_all": {}})
+    filters = []
+    if pq["hours"]:
+        filters.append({"terms": {"hour": pq["hours"]}})
+    if pq["is_weekend"] is not None:
+        filters.append({"term": {"is_weekend": pq["is_weekend"]}})
+    if pq["date"]:
+        filters.append({"range": {"dt_hour": {"gte": f'{pq["date"]}T00:00:00',
+                                              "lte": f'{pq["date"]}T23:59:59'}}})
+    hl_fields = (["display_name", "station_id"] if typ == "hour"
+                 else ["from_name", "to_name", "from_station", "to_station"])
+    try:
+        resp = _es().search(
+            index=_SEARCH_INDEX[typ], from_=(page - 1) * size, size=size,
+            query={"bool": {"must": must, "filter": filters}},
+            track_total_hits=True,
+            highlight={"pre_tags": ["<em>"], "post_tags": ["</em>"],
+                       "fields": {f: {} for f in hl_fields}})
+    except Exception as e:  # noqa: BLE001
+        if getattr(e, "status_code", None) == 400:
+            return err("关键词包含不支持的字符，请换一个试试")
+        app.logger.exception("ES search failed")
+        return jsonify({"code": 1, "msg": "ES 不可用", "data": None}), 503
+
+    hits = []
+    for h in resp["hits"]["hits"]:
+        src, hl = h["_source"], h.get("highlight", {})
+        if typ == "hour":
+            hits.append({
+                "type": "hour", "station_id": src.get("station_id"),
+                "display_name": src.get("display_name"),
+                "dt_hour": src.get("dt_hour"), "rentals": src.get("rentals"),
+                "returns": src.get("returns"), "net_flow": src.get("net_flow"),
+                "highlight": hl})
+        else:
+            hits.append({
+                "type": "od", "from_station": src.get("from_station"),
+                "to_station": src.get("to_station"),
+                "from_name": src.get("from_name"), "to_name": src.get("to_name"),
+                "trip_count": src.get("trip_count"),
+                "distance_km": src.get("distance_km"), "highlight": hl})
+    return ok({"total": resp["hits"]["total"]["value"],
+               "took_ms": int(resp.get("took", 0)), "hits": hits})
 
 
 if __name__ == "__main__":

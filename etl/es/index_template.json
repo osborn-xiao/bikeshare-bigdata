@@ -1,0 +1,51 @@
+{
+  "bikesched_station_hour": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0,
+      "refresh_interval": "30s"
+    },
+    "mappings": {
+      "properties": {
+        "station_id":   { "type": "keyword" },
+        "display_name": {
+          "type": "text",
+          "analyzer": "ik_max_word",
+          "search_analyzer": "ik_smart",
+          "fields": { "kw": { "type": "keyword" } }
+        },
+        "dt_hour":    { "type": "date" },
+        "hour":       { "type": "integer" },
+        "rentals":    { "type": "integer" },
+        "returns":    { "type": "integer" },
+        "net_flow":   { "type": "integer" },
+        "weekday":    { "type": "integer" },
+        "is_weekend": { "type": "integer" }
+      }
+    }
+  },
+  "bikesched_od": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    },
+    "mappings": {
+      "properties": {
+        "from_station": { "type": "keyword" },
+        "to_station":   { "type": "keyword" },
+        "from_name": {
+          "type": "text",
+          "analyzer": "ik_max_word",
+          "search_analyzer": "ik_smart"
+        },
+        "to_name": {
+          "type": "text",
+          "analyzer": "ik_max_word",
+          "search_analyzer": "ik_smart"
+        },
+        "trip_count":  { "type": "integer" },
+        "distance_km": { "type": "float" }
+      }
+    }
+  }
+}

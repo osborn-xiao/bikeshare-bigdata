@@ -10,6 +10,7 @@ const routes = [
   { path: '/quality', name: 'quality', component: () => import('./views/DataQuality.vue'), meta: { title: '数据质量报告' } },
   { path: '/cluster', name: 'cluster', component: () => import('./views/Cluster.vue'), meta: { title: '聚类分析' } },
   { path: '/model', name: 'model', component: () => import('./views/ModelEval.vue'), meta: { title: '模型评估' } },
+  { path: '/search', name: 'search', component: () => import('./views/Search.vue'), meta: { title: '数据检索' } },
 ]
 
 export default createRouter({ history: createWebHashHistory(), routes })

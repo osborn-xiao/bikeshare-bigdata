@@ -31,6 +31,7 @@ const mockNames = computed(() =>
       <router-link class="nav-item" to="/quality">⑦ 数据质量报告</router-link>
       <router-link class="nav-item" to="/cluster">⑧ 聚类分析</router-link>
       <router-link class="nav-item" to="/model">⑨ 模型评估</router-link>
+      <router-link class="nav-item" to="/search">⑩ 数据检索</router-link>
     </aside>
     <div class="main">
       <div class="topbar">
