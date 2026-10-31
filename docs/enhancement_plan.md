@@ -69,6 +69,7 @@
 | API + 前端 | 契约见 api_contract.md **§14（已预登记）** | StationDetail.vue 相似卡片；Cluster.vue 第三个图层（复用 ChartBox / MockBadge 机制） |
 
 ### 环境与风险
+- **建图输入已就绪**：全量有向 OD 边 1,854,916 对已随 `station_edge.zip`（11 MB）分发给成员2（2026-10-31 从 VM HDFS 导出，`etl/spark/export_station_edge.py` 可复现）；节点特征用 `station_hour_dense_parquet.zip` + `weather_hour.csv`（此前已发）。
 - WSL 内安装 CPU 版：`pip install torch --index-url https://download.pytorch.org/whl/cpu` + `torch_geometric`（约 300MB，用国内镜像）。
 - **降级预案由成员2 自行切换**（见上表）：PyG 装不上或训练不收敛 → Node2Vec / 谱聚类顶上，答辩话术改为"图表示学习"。
 
