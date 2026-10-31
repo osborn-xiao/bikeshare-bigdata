@@ -1,6 +1,6 @@
 # 项目进度交接
 
-> 更新时间：2026-10-28（W2 数据链路、W4 分区与调度、W5 前后端代码均已就绪；成员2 结果包已导入 VM 并完成真实跑数，进入联调阶段）
+> 更新时间：2026-10-31（W2~W5 全链路真实数据已入库并验收，9 页面全部 db；W6 答辩补强计划已定稿，见 [enhancement_plan.md](enhancement_plan.md)）
 > 负责人：成员1（数据采集与数据工程）
 
 ---
@@ -57,7 +57,7 @@
 | W4 | 站点分区②：Louvain 骑行社区 → `station_community` + `community_eval(flow)` | 成员1 ✅ | 已完成：`/dws/station_edge` 已产出，5000 站 / 18 社区已入库 |
 | W4 | 调度两套方案：就近贪心 / 最小费用流 → `rebalance_plan`（`plan_type=greedy\|optimal`）+ `rebalance_eval` | 成员1 ✅ | 已完成：2021-06-30 真实跑数，`rebalance_plan` 5493 行 / `rebalance_eval` 2 行 |
 | W5 | Flask 后端 + 可视化看板（含调度页"优化版调度"方案切换与并排对比、聚类页"地理 / 骑行关系"图层切换），读 `bikesched` | 成员3 ✅ | 代码已提交（11 接口 + 9 页面，表为空时自动 mock 兜底）；真实结果已全部入库，待成员3 切库联调确认 mock 徽标变 db |
-| W6 | PPT + 答辩 | 全员 | — |
+| W6 | 五项功能增强（F1 GNN 相似站点 / F2 ES 搜索 / F3 LLM 簇画像 / F4 即时诊断 / F5 误差分析）+ PPT + 答辩，11-01~11-07 | 成员2（F1+F5）/ 成员1（F2）/ 成员3（F3+F4） | 一个功能整项归一人；方案、分工与逐日排期见 [enhancement_plan.md](enhancement_plan.md)；新接口契约已预登记 api_contract §12~§15 |
 
 ---
 

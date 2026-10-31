@@ -17,10 +17,14 @@
 | §6 `/api/model/eval` | `model_eval` | 成员2 |
 | §7 `/api/cluster?method=geo` | `cluster_result` | 成员2 |
 | §7 `/api/cluster?method=flow` | `station_community` / `community_eval` | **成员1（已入库，可直接联调）** |
-| §8 `/api/rebalance` | `rebalance_plan` / `rebalance_eval` | **成员1**（脚本已就绪，待成员2 的 `predict_result` 出数） |
+| §8 `/api/rebalance` | `rebalance_plan` / `rebalance_eval` | **成员1**（2021-06-30 真实数据已入库，默认 `model=lr`） |
 | §9 `/api/station/detail` | `station_info` / `station_hour` + `predict_result` | 成员1 + 成员2 |
 | §10 `/api/od/top` | `od_flow` | 成员1 已入库 |
 | §11 `/api/data/quality` | `clean_stat` | 成员1 已入库 |
+| §12 `/api/search`（W6 增强 F2，待实现） | Elasticsearch `bikesched_station_hour` / `bikesched_od` | **成员1 整项**（ES 部署 / 同步 / 接口 / 页面） |
+| §13 `/api/station/diagnose`（W6 增强 F4，待实现） | `predict_result` / `rebalance_plan` | **成员3 整项**（SQL 直查现有表，口径见本节注记） |
+| §14 `/api/station/similar`、`/api/cluster?method=embedding`（W6 增强 F1，待实现） | `station_similar` / `station_embedding_2d` | **成员2 整项**（embedding / 入库 / 接口） |
+| §15 `/api/model/analysis`（W6 增强 F5，待实现） | `model_importance` / `model_error` | **成员2 整项**（重训导出 / 建表导入 / 接口） |
 
 ## ⚠️ 数据限制与口径约定（成员3 必须先读）
 
@@ -243,6 +247,8 @@ predictions 覆盖**测试集最近 7 天 × 24 小时**。⚠️ **时间边界
 > ⚠️ 两种 `method` 的 `cluster_id` **各自编号、互不通用**：前端切换图层时必须整份替换数据，不能拿 `geo` 的 `cluster_id` 去匹配 `flow` 的簇画像。
 > 前端「聚类分析」页提供图层切换：地理簇 vs 骑行社区，用于对比「地理上相邻但互不往来」与「地理上相距但骑行强关联」两种情况。
 
+> **W6 增强扩展（F3，待实现）**：`clusters[]` 每项新增 `ai_label`（如"居住通勤簇"）、`ai_description`（一句话画像）、`ai_tags`（特征词数组，如 `["通勤","潮汐"]`）。数据读 `cluster_ai_label` 表（**成员3 整项**：`ml/llm_cluster_labels.py` 产出，`--provider template` 为规则模板兜底，无 Key 也有值）；该表无数据时三个字段返回 `null`，前端隐藏 AI 徽章即可，不影响现有渲染。
+
 ---
 
 ## 8. 调度清单
@@ -375,7 +381,142 @@ predictions 覆盖**测试集最近 7 天 × 24 小时**。⚠️ **时间边界
 
 ---
 
+## 12. 数据检索（W6 增强 F2，**待实现**，契约先行登记）
+
+`GET /api/search?q=早高峰&type=hour&page=1&size=20`
+
+**Query**：
+- `q`（必填）：关键词，支持站点展示名 / 站点 ID / 时间词（见下）
+- `type`（可选，默认 `hour`）：`hour` 站点小时记录 / `od` OD 流向
+- `page` / `size`（可选，默认 1 / 20，size 最大 100）
+
+**时间词词典**（后端 `search_dict.py` 映射为 ES range/term filter）：`早高峰`→dt_hour 7~9 时、`晚高峰`→17~19 时、`工作日`→is_weekend=0、`周末`→is_weekend=1。
+
+**数据源**：Elasticsearch 索引 `bikesched_station_hour`（约 869 万文档，`station_hour` 全量）与 `bikesched_od`（500 文档）；**成员1 整项负责**（ES 部署、索引、同步 `etl/es/sync_to_es.py`、接口、Search 页）。ES 经 SSH 隧道 9200 访问。
+
+**Response.data**：
+```json
+{
+  "total": 1234,
+  "took_ms": 12,
+  "hits": [
+    {"type": "hour", "station_id": "28dfk0m", "display_name": "热点站点 0001",
+     "dt_hour": "2021-06-15T08:00:00", "rentals": 25, "returns": 18, "net_flow": 7,
+     "highlight": {"display_name": ["<em>热点站点</em> 0001"]}},
+    ...
+  ]
+}
+```
+
+> - `type=od` 时 hit 字段为 `from_station / to_station / trip_count / distance_km`（+ 高亮）。
+> - 排序 BM25 相关度；`highlight` 是字段→片段数组的映射，`<em>` 标签前端渲染红色。
+> - **此接口不做 mock 兜底**：ES 不可用时返回 `code=1, msg="ES 不可用"`（HTTP 503），前端显示错误态——搜索没有可替代的本地实现，mock 徽标机制不适用。
+> - `display_name` 与 §展示名约定 一致（同步时按 `total_trips` 排名生成）。
+
+---
+
+## 13. 站点即时诊断（W6 增强 F4，**待实现**，契约先行登记）
+
+`GET /api/station/diagnose?station_id=28dfk0m&date=2021-06-30&model=lr`
+
+**Query**：`station_id`（必填）；`date`（可选，默认 2021-06-30）；`model`（可选，默认 `lr`，lr|rf|gbt）。
+
+**数据提供方**：**成员3 整项**（SQL 直查现有表，不依赖他人新写代码）。口径以本节注记为准：`gap = Σ预测租出 − Σ预测还入`、阈值 5、调运半径 3 km，与仓库内 `ml/rebalance_optimal.py` 逐字一致——保证"单站诊断"与"批量调度"同一套口径，答辩被问到一致性时这是加分点；自检：`gap_total` 应等于 `rebalance_eval.gap_total`。
+
+**Response.data**：
+```json
+{
+  "station_id": "28dfk0m",
+  "display_name": "热点站点 0001",
+  "model": "lr",
+  "date": "2021-06-30",
+  "curve": [
+    {"dt_hour": "2021-06-30T00:00:00", "pred_rentals": 3, "pred_returns": 5},
+    ...
+  ],
+  "gap_total": 12,
+  "role": "shortage",
+  "covered": true,
+  "donors": [
+    {"station_id": "28dfk0n", "display_name": "热点站点 0233", "distance_km": 0.41, "surplus": 31},
+    ...
+  ]
+}
+```
+
+> - `curve` 为该站当日 24 小时预测曲线（读 `predict_result`，同 §5 口径）。
+> - `gap_total = Σ(pred_rentals − pred_returns)`；`role`：`> +5` → `shortage`（缺车）、`< −5` → `surplus`（富余）、之间 → `balanced`。阈值与调度脚本一致（5）。
+> - `covered`：该站当日是否已被 `rebalance_plan` 覆盖（按 date + model 查）。
+> - `donors`：仅 `role=shortage` 时非空——3 km 内当日预测富余站按距离升序 Top3，`surplus` 为该站当日可调出量（绝对值）。
+> - 全 SQL 查表，要求 < 2s；`station_id` 无预测数据时返回 `code=1, msg="该日期无预测"`。
+
+---
+
+## 14. 相似站点与嵌入散点（W6 增强 F1，**待实现**，契约先行登记）
+
+### 14a. `GET /api/station/similar?station_id=28dfk0m&top=10`
+
+**Query**：`station_id`（必填）；`top`（可选，默认 10，最大 50）。
+
+**数据提供方**：**成员2 整项**——GCN（降级 Node2Vec）embedding 产出、相似度 Top10 预计算与入库（表 `station_similar(station_id, rank, similar_station_id, score)`）、接口实现均为同一人。
+
+**Response.data**：
+```json
+[
+  {"station_id": "28dfk0n", "display_name": "热点站点 0233", "score": 0.9812},
+  ...
+]
+```
+
+> `score` 为 embedding 余弦相似度，∈ [−1, 1]，按降序返回；查表秒回，无实时计算。
+
+### 14b. `GET /api/cluster?method=embedding`（§7 的第三个图层）
+
+**Response.data**：
+```json
+{
+  "method": "embedding",
+  "points": [
+    {"station_id": "28dfk0m", "display_name": "热点站点 0001", "x": 3.21, "y": -1.87, "cluster_id": 1},
+    ...
+  ]
+}
+```
+
+> - 5000 点全量返回（64 维嵌入经 PCA 降到 2 维，表 `station_embedding_2d(station_id, x, y)`，成员2 入库）。
+> - `cluster_id` 沿用 **geo（KMeans）** 编号体系用于着色；散点布局反映的是**骑行关系远近**，与地图位置无对应——前端需注明"嵌入视图（PCA 2 维）"，坐标轴不标经纬度。
+
+---
+
+## 15. 模型分析（W6 增强 F5，**待实现**，契约先行登记）
+
+`GET /api/model/analysis`
+
+**数据提供方**：**成员2 整项**——重训后导出 importance / 分组误差 CSV → `sql/add_model_analysis.sql` 建表导入（新表 `model_importance(model, feature, importance)` / `model_error(model, group_type, group, mae, n)`）→ 接口实现，同一人完成。
+
+**Response.data**：
+```json
+{
+  "importance": [
+    {"model": "lr", "feature": "lag_1h", "importance": 0.62},
+    ...
+  ],
+  "error_breakdown": [
+    {"model": "lr", "group_type": "hour", "group": "8", "mae": 4.1, "n": 840000},
+    {"model": "lr", "group_type": "weekend", "group": "工作日", "mae": 3.3, "n": 6000000},
+    {"model": "lr", "group_type": "flow_quantile", "group": "Q4", "mae": 5.9, "n": 2100000},
+    ...
+  ]
+}
+```
+
+> - `importance`：LR 为系数绝对值归一化，RF/GBT 为原生 feature importance；每模型 Top15。
+> - `group_type` 枚举：`hour`（0~23）/ `weekend`（工作日|周末）/ `flow_quantile`（站点流量四分位 Q1~Q4）；`n` 为该组样本数。
+> - 两表均空时前端隐藏两张图（不 mock），`model_eval` 指标仍从 §6 读取。
+
+---
+
 ## Mock 开发约定（成员3 用）
 
 接口返回字段定义固定如上表。成员3 在成员2 出真实结果前，可自行 mock 同结构的假数据（日期、站点ID、数值可随机但字段名和类型必须一致）。mock 数据建议放在 `backend/mock/` 目录，w5 联调时统一切换到真实数据库。
-注意：§7 `method=flow` 与 §8 的数据由成员1 提供，其中 `station_community` / `community_eval(flow)` **已入库，可直接联调真实数据**；`rebalance_plan` / `rebalance_eval` 需等成员2 的预测结果出来后由成员1 跑一次脚本才会有数据。
+注意：§1~§11 的真实数据**已全部入库**（`predict_result` / `model_eval` / `cluster_result` / `station_community` / `community_eval` / `rebalance_plan` / `rebalance_eval`），2026-10-30 验收 `mock_count=0`，9 个页面全部 `db`；§12~§15 为 W6 增强，实现前维持现有 mock / 错误态行为即可。
