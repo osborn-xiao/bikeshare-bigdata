@@ -22,16 +22,16 @@ const mockNames = computed(() =>
   <div class="layout">
     <aside class="sidebar">
       <div class="logo">共享单车大数据<small>需求预测与调度推荐 · Spark</small></div>
-      <router-link class="nav-item" to="/">① 运营总览大屏</router-link>
-      <router-link class="nav-item" to="/heatmap">② 需求热力图</router-link>
-      <router-link class="nav-item" to="/predict">③ 需求预测分析</router-link>
-      <router-link class="nav-item" to="/rebalance">④ 调度推荐</router-link>
-      <router-link class="nav-item" to="/station">⑤ 站点详情</router-link>
-      <router-link class="nav-item" to="/od">⑥ OD 流向分析</router-link>
-      <router-link class="nav-item" to="/quality">⑦ 数据质量报告</router-link>
-      <router-link class="nav-item" to="/cluster">⑧ 聚类分析</router-link>
-      <router-link class="nav-item" to="/model">⑨ 模型评估</router-link>
-      <router-link class="nav-item" to="/search">⑩ 数据检索</router-link>
+      <router-link class="nav-item" to="/">运营总览大屏</router-link>
+      <router-link class="nav-item" to="/heatmap">需求热力图</router-link>
+      <router-link class="nav-item" to="/predict">需求预测分析</router-link>
+      <router-link class="nav-item" to="/rebalance">调度推荐</router-link>
+      <router-link class="nav-item" to="/station">站点详情</router-link>
+      <router-link class="nav-item" to="/od">OD 流向分析</router-link>
+      <router-link class="nav-item" to="/quality">数据质量报告</router-link>
+      <router-link class="nav-item" to="/cluster">聚类分析</router-link>
+      <router-link class="nav-item" to="/model">模型评估</router-link>
+      <router-link class="nav-item" to="/search">数据检索</router-link>
     </aside>
     <div class="main">
       <div class="topbar">
