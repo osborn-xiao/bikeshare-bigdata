@@ -38,13 +38,9 @@ const roleLabel = computed(() => {
 })
 const nm = (sid) => roleLabel.value[sid] || disp.value[sid] || sid
 
-const mapOption = computed(() => {
+const linesOption = computed(() => {
   const d = data.value
   if (!d?.rebalance_list) return null
-  const involved = new Set()
-  d.rebalance_list.forEach(o => { involved.add(o.from_station); involved.add(o.to_station) })
-  const gapS = new Set(d.rebalance_list.map(o => o.to_station))
-  const froms = new Set(d.rebalance_list.map(o => o.from_station))
   const lines = d.rebalance_list
     .filter(o => coord.value[o.from_station] && coord.value[o.to_station])
     .slice(0, 120)
@@ -58,26 +54,62 @@ const mapOption = computed(() => {
     backgroundColor: 'transparent',
     tooltip: {
       trigger: 'item',
-      formatter: (p) => p.seriesType === 'lines'
-        ? `${nm(p.data.o.from_station)} → ${nm(p.data.o.to_station)}<br/>调 ${p.data.o.bike_num} 辆 · ${p.data.o.distance_km.toFixed(2)} km<span style="color:#64748b"> · ${p.data.o.from_station}/${p.data.o.to_station}</span>`
-        : `${nm(p.name)}<span style="color:#64748b"><br/>${p.name}</span>`,
+      formatter: (p) => `${nm(p.data.o.from_station)} → ${nm(p.data.o.to_station)}<br/>调 ${p.data.o.bike_num} 辆 · ${p.data.o.distance_km.toFixed(2)} km<span style="color:#64748b"> · ${p.data.o.from_station}/${p.data.o.to_station}</span>`,
     },
     geo: { ...geoBase(), tooltip: { show: false } },
-    series: [
-      {
-        type: 'lines', coordinateSystem: 'geo', polyline: true, zlevel: 2,
-        effect: { show: true, period: 5, trailLength: 0.2, symbolSize: 4, color: '#fbbf24' },
-        lineStyle: { width: 1, opacity: 0.6, curveness: 0 },
-        data: lines.map(l => ({ ...l, lineStyle: { color: '#fbbf24', width: 0.6 + 2.4 * l.value / maxB, opacity: 0.55 } })),
+    series: [{
+      type: 'lines', coordinateSystem: 'geo', polyline: true,
+      // 元素数超过渐进阈值会落入独立 layer，不随 geo roam 重绘
+      progressive: 0,
+      effect: { show: true, period: 5, trailLength: 0.2, symbolSize: 4, color: '#fbbf24' },
+      lineStyle: { width: 1, opacity: 0.6, curveness: 0 },
+      data: lines.map(l => ({ ...l, lineStyle: { color: '#fbbf24', width: 0.6 + 2.4 * l.value / maxB, opacity: 0.55 } })),
+    }],
+  }
+})
+
+const spotsOption = computed(() => {
+  const d = data.value
+  if (!d?.rebalance_list) return null
+  const involved = new Set()
+  d.rebalance_list.forEach(o => { involved.add(o.from_station); involved.add(o.to_station) })
+  const inGap = new Set((d.gap_list || []).map(g => g.station_id))
+  const maxGap = Math.max(1, ...(d.gap_list || []).map(g => Math.abs(g.gap)))
+  const pts = []
+  for (const g of d.gap_list || []) {
+    const c = coord.value[g.station_id]
+    if (!c) continue
+    pts.push({
+      name: nm(g.station_id), sid: g.station_id, value: c, gap: g.gap,
+      covered: g.covered, role: g.role,
+      itemStyle: { color: g.role === "shortage" ? "#ef4444" : "#22d3ee" },
+      symbolSize: 4 + 9 * Math.sqrt(Math.abs(g.gap) / maxGap),
+    })
+  }
+  // 在调运单中出现、但不在当日缺口池的站点（|gap|≤阈值）：黄色小点兜底
+  for (const s of involved) {
+    if (!inGap.has(s) && coord.value[s])
+      pts.push({ name: nm(s), sid: s, value: coord.value[s], gap: 0, covered: 0,
+                 role: "neutral", itemStyle: { color: "#fbbf24" }, symbolSize: 4 })
+  }
+  return {
+    backgroundColor: 'transparent',
+    tooltip: {
+      trigger: 'item',
+      formatter: (p) => {
+        const it = p.data
+        const roleTxt = it.role === "shortage" ? `缺车 ${it.gap} 辆 · 已调入 ${it.covered}`
+          : it.role === "surplus" ? `富余 ${-it.gap} 辆 · 已调出 ${it.covered}`
+          : "潮汐正常（|gap|≤5，仅参与调运）"
+        return `${it.name}<br>${roleTxt}<span style="color:#64748b"><br>${it.sid}</span>`
       },
-      {
-        type: 'scatter', coordinateSystem: 'geo', zlevel: 3, symbolSize: 7,
-        data: [...involved].filter(s => coord.value[s]).map(s => ({
-          name: s, value: coord.value[s],
-          itemStyle: { color: gapS.has(s) && !froms.has(s) ? '#ef4444' : froms.has(s) && !gapS.has(s) ? '#22d3ee' : '#fbbf24' },
-        })),
-      },
-    ],
+    },
+    geo: { ...geoBase(), tooltip: { show: false } },
+    series: [{
+      type: 'scatter', coordinateSystem: 'geo',
+      progressive: 0,
+      data: pts,
+    }],
   }
 })
 
@@ -119,7 +151,7 @@ const compareOption = computed(() => {
       <span v-if="data" :class="data.source === 'mock' ? 'tag-mock' : 'tag-db'">
         {{ data.source === 'mock' ? '调度表待成员2预测出数后由成员1生成，当前为 mock' : '真实调度结果' }}
       </span>
-      <span style="font-size:11px;color:#475569">红=缺口站 青=富余站 黄=两者皆是 · 弧线粗细=调运量</span>
+      <span style="font-size:11px;color:#475569">上图看"车往哪调"（黄弧线），下图看"为什么调"（站点红缺/青富，点越大缺口越大）</span>
     </div>
     <div v-if="err" class="errorbox">{{ err }}</div>
     <template v-if="data">
@@ -131,13 +163,21 @@ const compareOption = computed(() => {
       </div>
       <div class="grid-2">
         <div class="panel">
-          <h3>调运路线地图（前 120 单）</h3>
-          <ChartBox :option="mapOption" height="430px" />
+          <h3>调运路线（前 120 单，弧线粗细 = 调运量）</h3>
+          <ChartBox :option="linesOption" height="400px" />
         </div>
+        <div class="panel">
+          <h3>站点分布（红 = 缺车，青 = 富余，点大小 = |缺口|，黄 = 潮汐正常参与调运）</h3>
+          <ChartBox :option="spotsOption" height="400px" />
+        </div>
+      </div>
+      <div class="grid-2" style="margin-top:16px">
         <div class="panel">
           <h3>两套方案并排对比（共用同一缺口池与 3km 上限）</h3>
           <ChartBox :option="compareOption" height="200px" />
-          <div class="toolbar" style="margin:10px 0 6px">
+        </div>
+        <div class="panel">
+          <div class="toolbar" style="margin:0 0 6px">
             <button class="btn" :class="{ active: tableTab==='gap' }" @click="tableTab='gap'">站点缺口清单</button>
             <button class="btn" :class="{ active: tableTab==='orders' }" @click="tableTab='orders'">调运明细</button>
             <span style="font-size:11px;color:#475569">缺口站在前按 gap 降序（A 编号），富余站在后按 |gap| 降序（B 编号）；悬停查看 geohash ID</span>

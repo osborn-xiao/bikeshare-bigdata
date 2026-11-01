@@ -48,6 +48,7 @@ const mapOption = computed(() => {
     series: [
       {
         type: 'lines', coordinateSystem: 'geo', polyline: true, zlevel: 2,
+        progressive: 0,
         effect: { show: true, period: 4, trailLength: 0.25, symbolSize: 5, color: '#22d3ee' },
         lineStyle: { color: '#22d3ee', opacity: 0.5, curveness: 0 },
         data: lines.map(r => ({
@@ -58,6 +59,7 @@ const mapOption = computed(() => {
       },
       {
         type: 'scatter', coordinateSystem: 'geo', zlevel: 3, symbolSize: 6,
+        progressive: 0,
         data: [...nodes].filter(n => coord.value[n]).map(n => ({
           name: n, value: coord.value[n], itemStyle: { color: '#fbbf24' } })),
       },
@@ -68,21 +70,44 @@ const mapOption = computed(() => {
 const sankeyOption = computed(() => {
   if (!rows.value.length) return null
   const top = rows.value.slice(0, 10)
-  const fromN = [...new Set(top.map(r => r.from_station))]
-  const toN = [...new Set(top.map(r => r.to_station))].filter(t => !fromN.includes(t))
+  // 桑基不能有环：双向对（a→b 且 b→a）只保留流量大的方向；
+  // 站点允许既作终点又作起点（中间节点），避免旧写法把这类节点
+  // 整条链路剔除后在图上留下 value=0 的孤立站
+  const best = new Map()
+  for (const r of top) {
+    const key = [r.from_station, r.to_station].sort().join("|")
+    const prev = best.get(key)
+    if (!prev || r.trip_count > prev.trip_count) best.set(key, r)
+  }
+  const links = [...best.values()]
+    .map(r => ({ source: nm(r.from_station), target: nm(r.to_station),
+                 value: r.trip_count }))
+  const flow = {}
+  for (const l of links) {
+    flow[l.source] = (flow[l.source] || 0) + l.value
+    flow[l.target] = (flow[l.target] || 0) + l.value
+  }
+  const names = [...new Set(links.flatMap(l => [l.source, l.target]))]
+  // 纯起点=蓝，其余（终点/中间节点）=粉
+  const sources = new Set(links.map(l => l.source))
+  const isOnlySource = (n) => sources.has(n) && !links.some(l => l.target === n)
+  const nodeFmt = (p) => {
+    if (p.dataType === "edge")
+      return `${p.data.source} → ${p.data.target}<br>${p.data.value.toLocaleString()} 单`
+    return `${p.name}<br>流过山程合计 ${flow[p.name]?.toLocaleString() ?? 0} 单`
+  }
   return {
     backgroundColor: 'transparent',
-    tooltip: { trigger: 'item', triggerOn: 'mousemove' },
+    tooltip: { trigger: 'item', triggerOn: 'mousemove', formatter: nodeFmt },
     series: [{
       type: 'sankey', left: 10, right: 130, top: 10, bottom: 10,
       nodeWidth: 14, nodeGap: 10,
       label: { color: '#d7e1f0', fontSize: 11 },
       lineStyle: { color: 'gradient', opacity: 0.4 },
       emphasis: { focus: 'adjacency' },
-      data: [...fromN.map(n => ({ name: nm(n), itemStyle: { color: '#38bdf8' } })),
-             ...toN.map(n => ({ name: nm(n), itemStyle: { color: '#f472b6' } }))],
-      links: top.filter(r => toN.includes(r.to_station)).map(r => ({
-        source: nm(r.from_station), target: nm(r.to_station), value: r.trip_count })),
+      data: names.map(n => ({ name: n, value: flow[n] || 0,
+                              itemStyle: { color: isOnlySource(n) ? '#38bdf8' : '#f472b6' } })),
+      links,
     }],
   }
 })

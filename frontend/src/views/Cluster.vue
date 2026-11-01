@@ -50,7 +50,10 @@ const mapOption = computed(() => {
     series: Object.entries(byC).map(([cid, pts]) => ({
       name: `簇 ${cid}（${pts.length} 站）`,
       type: 'scatter', coordinateSystem: 'geo',
-      symbolSize: 3.2, large: true,
+      symbolSize: 3.2,
+      // 注意不能用 large: true——large 模式会落到独立画布层，
+      // 不跟随 geo roam 重绘（散点钉死）；5000 点分 18 系列普通渲染足够快
+      progressive: 0,
       itemStyle: { color: colorOf(Number(cid)), opacity: 0.85 },
       data: pts,
     })),

@@ -60,6 +60,9 @@ watch(heat, (d) => {
     geo: { ...geoBase(), tooltip: { show: false } },
     series: [{
       type: 'scatter', coordinateSystem: 'geo',
+      // 5000 点超过 ECharts 渐进渲染阈值(3000)，会被拆到独立 layer，
+      // 该 layer 不跟随 geo roam 重绘（缩放/拖拽时散点"钉"在原地）。
+      progressive: 0,
       data: d.map(x => ({
         name: x.display_name || x.station_id, sid: x.station_id,
         value: [x.lng, x.lat, x.demand],
