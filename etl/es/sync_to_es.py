@@ -38,6 +38,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 INDEX_HOUR = "bikesched_station_hour"
 INDEX_OD = "bikesched_od"
+INDEX_OD_HOUR = "bikesched_od_hour"
 
 
 def log(msg):
@@ -190,6 +191,47 @@ def sync_hour(es, csv_dir, ik, since=None, limit=None):
         log(f"  错误样例：{total_err[0]}")
 
 
+def sync_od_hour(es, csv_dir, ik):
+    """OD 流向小时聚合（Top500 站对 × 小时）：支持检索页 OD 分支的时间词。"""
+    import pandas as pd
+    load_template(es, INDEX_OD_HOUR, ik)
+    disp = load_display_names(csv_dir)
+    cal = load_calendar(csv_dir)
+    # 距离从 od_flow.csv 带出（od_flow_hour.csv 的 @distance 列未入库）
+    dist = pd.read_csv(os.path.join(csv_dir, "od_flow.csv"),
+                       usecols=["from_station", "to_station", "distance_km"],
+                       dtype={"from_station": str, "to_station": str})
+    dist_map = {(r.from_station, r.to_station): float(r.distance_km)
+                for r in dist.itertuples(index=False)}
+
+    oh = pd.read_csv(os.path.join(csv_dir, "od_flow_hour.csv"),
+                     dtype={"from_station": str, "to_station": str},
+                     parse_dates=["dt_hour"])
+    actions = []
+    for r in oh.itertuples(index=False):
+        dt_iso = str(r.dt_hour).replace(" ", "T")[:19]
+        date = dt_iso[:10]
+        wd, we = cal.get(date, (None, None))
+        actions.append({
+            "_index": INDEX_OD_HOUR,
+            "_id": f"{r.from_station}|{r.to_station}|{dt_iso}",
+            "_source": {
+                "from_station": r.from_station, "to_station": r.to_station,
+                "pair_key": f"{r.from_station}|{r.to_station}",
+                "from_name": disp.get(r.from_station, r.from_station),
+                "to_name": disp.get(r.to_station, r.to_station),
+                "dt_hour": dt_iso, "hour": int(dt_iso[11:13]),
+                "weekday": wd, "is_weekend": we,
+                "trip_count": int(r.trip_count),
+                "distance_km": dist_map.get((r.from_station, r.to_station)),
+            },
+        })
+    ok_count, errors = bulk_push(es, actions)
+    log(f"✔ {INDEX_OD_HOUR} 同步完成：{ok_count} 行，错误 {len(errors)}")
+    if errors:
+        log(f"  错误样例：{errors[0]}")
+
+
 def bulk_push(es, actions):
     from elasticsearch import helpers
     ok_count, errors = 0, []
@@ -204,7 +246,7 @@ def bulk_push(es, actions):
 
 
 def check(es):
-    for idx in (INDEX_HOUR, INDEX_OD):
+    for idx in (INDEX_HOUR, INDEX_OD, INDEX_OD_HOUR):
         if not es.indices.exists(index=idx):
             log(f"{idx}: 尚未创建")
             continue
@@ -223,8 +265,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--es", default=ES_URL_DEFAULT)
     ap.add_argument("--csv-dir", default=CSV_DIR_DEFAULT)
-    ap.add_argument("--index", choices=["all", "hour", "od"], default="all")
-    ap.add_argument("--recreate", action="store_true", help="先删后建两个索引")
+    ap.add_argument("--index", choices=["all", "hour", "od", "od_hour"], default="all")
+    ap.add_argument("--recreate", action="store_true", help="先删后建所选索引")
     ap.add_argument("--since", help="增量：只同步 dt_hour >= 该日期（YYYY-MM-DD）")
     ap.add_argument("--limit", type=int, help="冒烟测试：hour 表只同步前 N 行")
     ap.add_argument("--check", action="store_true", help="只核对行数与样例")
@@ -241,8 +283,9 @@ def main():
     log(f"IK 分词器：{'已安装' if ik else '未安装（standard 兜底）'}")
 
     if args.recreate:
-        targets = {"all": (INDEX_HOUR, INDEX_OD),
-                   "hour": (INDEX_HOUR,), "od": (INDEX_OD,)}[args.index]
+        targets = {"all": (INDEX_HOUR, INDEX_OD, INDEX_OD_HOUR),
+                   "hour": (INDEX_HOUR,), "od": (INDEX_OD,),
+                   "od_hour": (INDEX_OD_HOUR,)}[args.index]
         for idx in targets:
             if es.indices.exists(index=idx):
                 es.indices.delete(index=idx)
@@ -252,6 +295,8 @@ def main():
         sync_od(es, args.csv_dir, ik)
     if args.index in ("all", "hour"):
         sync_hour(es, args.csv_dir, ik, since=args.since, limit=args.limit)
+    if args.index in ("all", "od_hour"):
+        sync_od_hour(es, args.csv_dir, ik)
     check(es)
 
 

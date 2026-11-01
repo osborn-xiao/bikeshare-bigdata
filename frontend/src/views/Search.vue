@@ -19,6 +19,10 @@ const QUICK_WORDS = ['早高峰', '晚高峰', '工作日', '周末']
 const totalPages = computed(() =>
   result.value ? Math.min(200, Math.ceil(result.value.total / size)) : 0)
 
+/* OD + 时间词 → 后端在 bikesched_od_hour 上按时段聚合（行程数 = 时段内合计） */
+const TIME_RE = /(早高峰|晚高峰|工作日|周末|\d{4}-\d{2}-\d{2})/
+const odAggregated = computed(() => type.value === 'od' && TIME_RE.test(searched.value))
+
 async function doSearch(p = 1) {
   const kw = q.value.trim()
   if (!kw) return
@@ -97,6 +101,7 @@ function render(text, field) {
         检索结果
         <span style="font-size:12px;color:#64748b;font-weight:400">
           “{{ searched }}” 共 {{ result.total.toLocaleString() }} 条 · ES 耗时 {{ result.took_ms }} ms · BM25 相关度排序
+          <template v-if="odAggregated">· <b style="color:#38bdf8">已按所选时段聚合，行程数为时段内合计</b></template>
         </span>
       </h3>
 
@@ -125,7 +130,7 @@ function render(text, field) {
 
         <table class="tbl" v-else>
           <thead>
-            <tr><th>起点</th><th>终点</th><th>行程数</th><th>平均距离(km)</th></tr>
+            <tr><th>起点</th><th>终点</th><th>{{ odAggregated ? '时段内行程' : '行程数' }}</th><th>平均距离(km)</th></tr>
           </thead>
           <tbody>
             <tr v-for="(h, i) in result.hits" :key="i">

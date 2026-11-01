@@ -615,8 +615,18 @@ def sources():
 # 契约 docs/api_contract.md §12：本接口不做 mock 兜底，ES 不可用 → code=1 + HTTP 503。
 # ES 走 SSH 隧道 9200（etl/es/ 下有部署、同步脚本与 es_deploy.md）。
 
-_SEARCH_INDEX = {"hour": "bikesched_station_hour", "od": "bikesched_od"}
+_SEARCH_INDEX = {"hour": "bikesched_station_hour", "od": "bikesched_od",
+                  "od_hour": "bikesched_od_hour"}
 _es_client = None
+
+
+def _manual_hl(text, word):
+    """聚合桶没有 ES highlight，命中文本手工包 <em>（大小写不敏感）。"""
+    import re
+    if not text or not word:
+        return text
+    return re.sub(re.escape(word), lambda m: f"<em>{m.group(0)}</em>",
+                  str(text), flags=re.IGNORECASE)
 
 
 def _es():
@@ -675,6 +685,60 @@ def search():
                                               "lte": f'{pq["date"]}T23:59:59'}}})
     hl_fields = (["display_name", "station_id"] if typ == "hour"
                  else ["from_name", "to_name", "from_station", "to_station"])
+
+    # OD + 时间词 → 在 bikesched_od_hour（Top500 站对×小时）上按时段聚合：
+    # hits 为站对级行，trip_count = 所选时段内的行程合计，total = 匹配站对数
+    od_time = typ == "od" and (pq["hours"] or pq["is_weekend"] is not None
+                               or pq["date"])
+    if od_time:
+        agg_size = min(page * size, 500)  # 站对全集只有 500
+        try:
+            resp = _es().search(
+                index=_SEARCH_INDEX["od_hour"], size=0,
+                query={"bool": {"must": must, "filter": filters}},
+                aggs={
+                    "total_pairs": {"cardinality": {"field": "pair_key"}},
+                    "pairs": {
+                        "terms": {"field": "pair_key", "size": agg_size,
+                                  "order": {"in_window": "desc"}},
+                        "aggs": {
+                            "in_window": {"sum": {"field": "trip_count"}},
+                            "distance": {"avg": {"field": "distance_km"}},
+                            "docs": {"top_hits": {"size": 1, "_source": [
+                                "from_station", "to_station",
+                                "from_name", "to_name"]}},
+                        },
+                    },
+                })
+        except Exception as e:  # noqa: BLE001
+            if getattr(e, "status_code", None) == 400:
+                return err("关键词包含不支持的字符，请换一个试试")
+            app.logger.exception("ES search failed")
+            return jsonify({"code": 1, "msg": "ES 不可用", "data": None}), 503
+        word = pq["text"]
+        hits = []
+        for b in resp["aggregations"]["pairs"]["buckets"][
+                (page - 1) * size: page * size]:
+            docs = b["docs"]["hits"]["hits"]
+            src = docs[0]["_source"] if docs else {}
+            from_id = src.get("from_station") or b["key"].split("|")[0]
+            to_id = src.get("to_station") or b["key"].split("|")[-1]
+            from_nm = src.get("from_name") or from_id
+            to_nm = src.get("to_name") or to_id
+            dist = b["distance"]["value"]
+            hits.append({
+                "type": "od", "from_station": from_id, "to_station": to_id,
+                "from_name": _manual_hl(from_nm, word),
+                "to_name": _manual_hl(to_nm, word),
+                "trip_count": int(b["in_window"]["value"]),
+                "distance_km": round(dist, 2) if dist is not None else None,
+                "highlight": {"from_name": [_manual_hl(from_nm, word)],
+                              "to_name": [_manual_hl(to_nm, word)]}
+                if word else {},
+            })
+        return ok({"total": resp["aggregations"]["total_pairs"]["value"],
+                   "took_ms": int(resp.get("took", 0)), "hits": hits})
+
     try:
         resp = _es().search(
             index=_SEARCH_INDEX[typ], from_=(page - 1) * size, size=size,

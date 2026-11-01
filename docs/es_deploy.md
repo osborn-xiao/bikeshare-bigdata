@@ -43,18 +43,21 @@ wget -qO- 'http://127.0.0.1:9200/_cat/indices?v'
 
 ## 3. 数据同步（VM 内）
 
-数据源 = `etl/spark/export_dws.py` 导出的平铺 CSV（`/home/hadoop/export/`，station_hour.csv 307MB）。
+数据源 = `etl/spark/export_dws.py` 导出的平铺 CSV（`/home/hadoop/export/`，station_hour.csv 307MB）；
+OD 时间维度的 `od_flow_hour.csv` 由 `etl/spark/agg_od_hour.py` 单独产出（Top500 站对 × 小时，
+527,442 行，MySQL 表 `od_flow_hour` 同步入库见 `sql/add_od_flow_hour.sql`）。
 
 ```bash
 python3 etl/es/sync_to_es.py --index od            # 先同步 OD Top500（秒级）
 python3 etl/es/sync_to_es.py --index hour --limit 50000   # 冒烟 5 万行
 python3 etl/es/sync_to_es.py --index hour --recreate      # 全量 868.6 万行（30~60 分钟）
 python3 etl/es/sync_to_es.py --index hour --since 2021-06-15   # 增量
+python3 etl/es/sync_to_es.py --index od_hour       # OD 小时聚合（检索页 OD 时间词用）
 python3 etl/es/sync_to_es.py --check               # 行数 + 样例核对
 ```
 
 - 依赖：`python3 -m pip install --user "elasticsearch>=8.12,<9" pandas`
-- 幂等：`_id = station_id|dt_hour`，重跑覆盖写；`--recreate` 先删后建
+- 幂等：`_id = station_id|dt_hour`（hour）/ `from|to|dt_hour`（od_hour），重跑覆盖写；`--recreate` 先删后建
 - 全量时脚本自动 `refresh_interval=-1` 加速，结束恢复 30s
 - 展示名同步时按契约生成（total_trips 降序 → 热点站点 0001），与后端 `_stations_rows()` 同口径
 - 8.19.23 全量实测：**约 15 分钟**（8,685,665 文档、0 错误，770MB 索引体积，2 核 VM）

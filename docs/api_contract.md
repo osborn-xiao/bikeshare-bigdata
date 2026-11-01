@@ -21,7 +21,7 @@
 | §9 `/api/station/detail` | `station_info` / `station_hour` + `predict_result` | 成员1 + 成员2 |
 | §10 `/api/od/top` | `od_flow` | 成员1 已入库 |
 | §11 `/api/data/quality` | `clean_stat` | 成员1 已入库 |
-| §12 `/api/search`（W6 增强 F2，待实现） | Elasticsearch `bikesched_station_hour` / `bikesched_od` | **成员1 整项**（ES 部署 / 同步 / 接口 / 页面） |
+| §12 `/api/search`（W6 增强 F2，**已实现** 2026-11-01） | Elasticsearch `bikesched_station_hour` / `bikesched_od` / `bikesched_od_hour` | **成员1 整项**（ES 部署 / 同步 / 接口 / 页面） |
 | §13 `/api/station/diagnose`（W6 增强 F4，待实现） | `predict_result` / `rebalance_plan` | **成员3 整项**（SQL 直查现有表，口径见本节注记） |
 | §14 `/api/station/similar`、`/api/cluster?method=embedding`（W6 增强 F1，待实现） | `station_similar` / `station_embedding_2d` | **成员2 整项**（embedding / 入库 / 接口） |
 | §15 `/api/model/analysis`（W6 增强 F5，待实现） | `model_importance` / `model_error` | **成员2 整项**（重训导出 / 建表导入 / 接口） |
@@ -381,7 +381,7 @@ predictions 覆盖**测试集最近 7 天 × 24 小时**。⚠️ **时间边界
 
 ---
 
-## 12. 数据检索（W6 增强 F2，**待实现**，契约先行登记）
+## 12. 数据检索（W6 增强 F2，**已实现** 2026-11-01）
 
 `GET /api/search?q=早高峰&type=hour&page=1&size=20`
 
@@ -392,7 +392,7 @@ predictions 覆盖**测试集最近 7 天 × 24 小时**。⚠️ **时间边界
 
 **时间词词典**（后端 `search_dict.py` 映射为 ES range/term filter）：`早高峰`→dt_hour 7~9 时、`晚高峰`→17~19 时、`工作日`→is_weekend=0、`周末`→is_weekend=1。
 
-**数据源**：Elasticsearch 索引 `bikesched_station_hour`（约 869 万文档，`station_hour` 全量）与 `bikesched_od`（500 文档）；**成员1 整项负责**（ES 部署、索引、同步 `etl/es/sync_to_es.py`、接口、Search 页）。ES 经 SSH 隧道 9200 访问。
+**数据源**：Elasticsearch 索引 `bikesched_station_hour`（约 869 万文档，`station_hour` 全量）、`bikesched_od`（500 文档）与 `bikesched_od_hour`（Top500 站对 × 小时，527,442 文档，`etl/spark/agg_od_hour.py` 产出 / `sql/add_od_flow_hour.sql` 入库）；**成员1 整项负责**（ES 部署、索引、同步 `etl/es/sync_to_es.py`、接口、Search 页）。ES 经 SSH 隧道 9200 访问。
 
 **Response.data**：
 ```json
@@ -409,6 +409,7 @@ predictions 覆盖**测试集最近 7 天 × 24 小时**。⚠️ **时间边界
 ```
 
 > - `type=od` 时 hit 字段为 `from_station / to_station / trip_count / distance_km`（+ 高亮）。
+> - **OD 时间维度（2026-11-01 追加）**：`type=od` 且 `q` 含时间词/日期时，改在 `bikesched_od_hour` 上按时段聚合——`hits` 仍为站对级行，`trip_count` = 所选时段内行程合计，`total` = 匹配站对数；`q` 无时间词时维持 `bikesched_od` 全窗口语义不变。数据管线：DWD 行程明细 broadcast join Top500 对 → 站对×小时聚合（`etl/spark/agg_od_hour.py`）。
 > - 排序 BM25 相关度；`highlight` 是字段→片段数组的映射，`<em>` 标签前端渲染红色。
 > - **此接口不做 mock 兜底**：ES 不可用时返回 `code=1, msg="ES 不可用"`（HTTP 503），前端显示错误态——搜索没有可替代的本地实现，mock 徽标机制不适用。
 > - `display_name` 与 §展示名约定 一致（同步时按 `total_trips` 排名生成）。

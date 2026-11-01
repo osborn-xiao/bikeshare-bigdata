@@ -47,5 +47,34 @@
         "distance_km": { "type": "float" }
       }
     }
+  },
+  "bikesched_od_hour": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    },
+    "mappings": {
+      "properties": {
+        "from_station": { "type": "keyword" },
+        "to_station":   { "type": "keyword" },
+        "pair_key":     { "type": "keyword" },
+        "from_name": {
+          "type": "text",
+          "analyzer": "ik_max_word",
+          "search_analyzer": "ik_smart"
+        },
+        "to_name": {
+          "type": "text",
+          "analyzer": "ik_max_word",
+          "search_analyzer": "ik_smart"
+        },
+        "dt_hour":     { "type": "date" },
+        "hour":        { "type": "integer" },
+        "weekday":     { "type": "integer" },
+        "is_weekend":  { "type": "integer" },
+        "trip_count":  { "type": "integer" },
+        "distance_km": { "type": "float" }
+      }
+    }
   }
 }

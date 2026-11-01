@@ -101,6 +101,13 @@
 | API + 前端 | `GET /api/search` + `Search.vue`（第 10 页） | 成员1 | 契约见 api_contract.md **§12（已预登记）** |
 | 文档 | `docs/es_deploy.md` | 成员1 | 安装步骤、内存参数、隧道拓扑、常见坑 |
 
+> **追加（2026-11-01，成员1，已实现）**：OD 流向增加时间维度——新增 `etl/spark/agg_od_hour.py`
+> （DWD 明细 broadcast join Top500 对 → 站对×小时聚合，527,442 行）、MySQL 表 `od_flow_hour`
+> （`sql/add_od_flow_hour.sql`）、ES 索引 `bikesched_od_hour`；`type=od` 且 q 含时间词/日期时
+> 按时段聚合返回（trip_count = 时段内行程合计，语义见契约 §12 追注），Search 页时间词快捷
+> 按钮对 OD 生效并显示"已按所选时段聚合"。起因：OD 表为全窗口聚合无时间字段，时间词在
+> OD 检索下恒为 0 条。
+
 ### 风险与预案
 - VM 内存不足（Hadoop+Spark+MySQL+ES 同机）：ES heap 降 512m 且只索引 station_hour 的**工作日高峰时段子集**（约 300 万文档）；
 - IK 插件装不上：退回 `standard` 分词器，中文按字匹配（功能仍可演示，答辩少一个技术点）。
