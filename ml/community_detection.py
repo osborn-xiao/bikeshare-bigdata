@@ -161,7 +161,9 @@ def main():
 
     station_csv = os.path.join(out_local, "station_community.csv")
     with open(station_csv, "w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
+        # csv.writer 默认 \r\n 换行；消费端 LOAD DATA 声明 LINES TERMINATED BY '\n'，
+        # 行尾 \r 会被粘进 community_label，必须显式 LF
+        w = csv.writer(f, lineterminator="\n")
         w.writerow(["station_id", "community_id", "community_label"])
         for sid in sorted(set(all_stations) | set(assign)):
             cid = assign.get(sid, -1)
@@ -171,7 +173,7 @@ def main():
 
     eval_csv = os.path.join(out_local, "community_eval.csv")
     with open(eval_csv, "w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
+        w = csv.writer(f, lineterminator="\n")
         w.writerow(["method", "community_count", "modularity", "intra_flow_ratio", "station_count"])
         w.writerow(["flow", k, "%.6f" % mod_flow, "%.6f" % intra_flow, len(all_stations)])
         if geo_partition:
