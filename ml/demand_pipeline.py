@@ -84,7 +84,7 @@ def audit(dense, weather, expected_stations):
     return stats
 
 
-def feature_frame(dense, weather):
+def feature_frame(dense, weather, extended=False):
     """Row windows are safe only after the dense hourly-grid audit passes."""
     window = Window.partitionBy('station_id').orderBy('dt_hour')
     cols = []
@@ -102,6 +102,17 @@ def feature_frame(dense, weather):
     means = dense.filter(F.col('dt_hour') < TRAIN_END).groupBy('station_id').agg(
         *[F.avg(c).alias(f'station_mean_{c}') for c in TARGETS])
     df = df.join(means, 'station_id').join(F.broadcast(weather), 'dt_hour', 'left')
+    if extended:
+        weather_window = Window.partitionBy('station_id').orderBy('dt_hour').rowsBetween(-3, -1)
+        df = df.withColumn('rain_flag', (F.col('precipitation') >= .5).cast('double'))
+        df = df.withColumn('temp_3h_mean', F.avg('temp').over(weather_window))
+        df = df.withColumn('precip_3h_sum', F.sum('precipitation').over(weather_window))
+        # Known calendar from etl/spark/agg_station_hour.py: first day of each holiday block.
+        # pre_holiday means the 1st/2nd day BEFORE a block starts, not days after a holiday.
+        starts = ['2021-05-01','2021-06-12']
+        before = F.date_format(F.date_add('dt_hour',1),'yyyy-MM-dd').isin(starts) | F.date_format(F.date_add('dt_hour',2),'yyyy-MM-dd').isin(starts)
+        df = df.withColumn('pre_holiday',before.cast('double'))
+        cols += ['rain_flag', 'temp_3h_mean', 'precip_3h_sum', 'pre_holiday']
     df = df.withColumn('hour', F.hour('dt_hour')).withColumn('weekday', F.dayofweek('dt_hour'))
     df = df.withColumn('is_weekend', F.col('weekday').isin(1, 7).cast('double'))
     # Cyclic encodings avoid introducing an artificial 23 -> 0 discontinuity in LR.
@@ -140,6 +151,9 @@ def train(features, cols, means, args):
     print(f'Chronological split: {counts}', flush=True)
     means.write.mode('overwrite').parquet(args.models + '/station_training_means')
     records, trials, result_frames = [], [], []
+    importance_rows, error_frames = [], []
+    quantiles = means.withColumn('flow_quantile', F.concat(F.lit('Q'), F.ntile(4).over(
+        Window.orderBy(F.col('station_mean_rentals') + F.col('station_mean_returns'), 'station_id')))).select('station_id','flow_quantile')
     for target in TARGETS:
         for name in args.models_to_train.split(','):
             grids = {'lr': [{'regParam': 0.01}, {'regParam': 0.1}],
@@ -169,6 +183,18 @@ def train(features, cols, means, args):
             # No refit on validation: training means/scaler and selected model share the same cutoff.
             best.write().overwrite().save(f'{args.models}/{name}_{target}')
             pred = predictions(best, test).cache()
+            estimator = best.stages[-1]
+            values = abs(estimator.coefficients.toArray()) if name == 'lr' else estimator.featureImportances.toArray()
+            total = float(values.sum()) or 1.0
+            for feature, value in sorted(zip(cols, values), key=lambda pair: -pair[1])[:15]:
+                importance_rows.append((name,target,feature,float(value/total)))
+            grouped = pred.join(quantiles,'station_id').withColumn('_abs_error',F.abs(F.col('pred_value')-F.col(target)))
+            for kind, group in [('hour',F.hour('dt_hour').cast('string')),
+                                ('weekend',F.when(F.col('is_weekend')==1,'周末').otherwise('工作日')),
+                                ('flow_quantile',F.col('flow_quantile'))]:
+                error_frames.append(grouped.withColumn('group',group).groupBy('group').agg(
+                    F.avg('_abs_error').alias('mae'),F.count('*').alias('n')).select(
+                    F.lit(name).alias('model'),F.lit(target).alias('target'),F.lit(kind).alias('group_type'),'group','mae','n'))
             score = metrics(pred, target)
             records.append(dict(model=name, target=target, rmse=score['rmse'], mae=score['mae'],
                                 r2=score['r2'], train_seconds=seconds))
@@ -186,6 +212,8 @@ def train(features, cols, means, args):
     export(reduce(lambda a, b: a.unionByName(b), result_frames), args.output + '/predict_result')
     schema = 'model string, target string, rmse double, mae double, r2 double, train_seconds long'
     export(features.sparkSession.createDataFrame(records, schema=schema), args.output + '/model_eval')
+    export(features.sparkSession.createDataFrame(importance_rows,'model string,target string,feature string,importance double'),args.output+'/model_importance')
+    export(reduce(lambda a,b:a.unionByName(b),error_frames),args.output+'/model_error_breakdown')
     train_df.unpersist(); valid.unpersist(); test.unpersist()
 
 
@@ -286,6 +314,7 @@ def main():
     parser.add_argument('--station-limit', type=int, default=0)
     parser.add_argument('--expected-stations', type=int, default=5000)
     parser.add_argument('--quick', action='store_true', help='One candidate per regression family')
+    parser.add_argument('--extended', action='store_true', help='Add rain and causal three-hour weather features')
     parser.add_argument('--models-to-train', default='lr,rf,gbt')
     parser.add_argument('--k-values', type=int, nargs='+', default=[4, 6, 8, 10])
     args = parser.parse_args()
@@ -305,7 +334,7 @@ def main():
         if not report['passed']:
             raise ValueError('Audit failed; inspect data_audit.json before generating lag features')
         if args.stage in ('features', 'train', 'all'):
-            features, cols, means = feature_frame(dense, weather)
+            features, cols, means = feature_frame(dense, weather, extended=args.extended)
             save_json(args.output + '/feature_manifest.json', dict(features=cols, timezone='Asia/Shanghai',
                 train_end_exclusive=TRAIN_END, validation_end_exclusive=TEST_START,
                 test_end_exclusive=TEST_END, prediction_mode='rolling one-hour historical backtest',

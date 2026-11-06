@@ -605,6 +605,11 @@ def sources():
         "pages": pages,
         "mock_pages": [p["route"] for p in pages if p["status"] == "mock"],
         "mock_count": sum(1 for p in pages if p["status"] == "mock"),
+        "enhancements": {
+            "similar": {"status": "db" if count('station_similar') else "unavailable", "rows":count('station_similar')},
+            "embedding": {"status":"db" if count('station_embedding_2d') else "unavailable", "rows":count('station_embedding_2d')},
+            "model_analysis": {"status":"db" if count('model_importance') and count('model_error') else "unavailable"}
+        },
         "row_counts": {"predict_result": n_pred, "model_eval": n_eval,
                        "cluster_result": n_geo, "station_community": n_flow,
                        "rebalance_plan": n_plan, "rebalance_eval": n_rbeval},
@@ -772,6 +777,9 @@ def search():
     return ok({"total": resp["hits"]["total"]["value"],
                "took_ms": int(resp.get("took", 0)), "hits": hits})
 
+
+from member2 import register_member2
+register_member2(app, _stations_rows)
 
 if __name__ == "__main__":
     import os

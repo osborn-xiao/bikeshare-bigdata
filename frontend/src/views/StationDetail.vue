@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted, computed } from 'vue'
 import api from '../api'
+import SimilarStations from '../components/SimilarStations.vue'
 import ChartBox from '../components/ChartBox.vue'
 import MockBadge from '../components/MockBadge.vue'
 
@@ -119,6 +120,7 @@ const gaugeOption = computed(() => {
           </div>
         </div>
       </div>
+      <SimilarStations :station-id="sid" />
     </template>
   </div>
 </template>

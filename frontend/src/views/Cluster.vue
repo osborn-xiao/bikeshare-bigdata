@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted, watch, computed } from 'vue'
 import api from '../api'
+import EmbeddingView from '../components/EmbeddingView.vue'
 import ChartBox from '../components/ChartBox.vue'
 import { ensureMap, geoBase } from '../map'
 import { PALETTE, ORPHAN_COLOR } from '../palette'
@@ -16,6 +17,7 @@ async function loadAll() {
   err.value = ''
   loading.value = true
   try {
+    if (method.value === 'embedding') { data.value = null; hourly.value = null; return }
     await ensureMap()
     if (!Object.keys(coord.value).length) {
       for (const s of await api.stations()) coord.value[s.station_id] = [s.lng, s.lat]
@@ -103,12 +105,14 @@ const radarOption = computed(() => {
       <span>图层</span>
       <button class="btn" :class="{ active: method==='geo' }" @click="method='geo'">地理簇（KMeans）</button>
       <button class="btn" :class="{ active: method==='flow' }" @click="method='flow'">骑行社区（Louvain）</button>
+      <button class="btn" :class="{ active: method==='embedding' }" @click="method='embedding'">GCN嵌入（PCA）</button>
       <span v-if="data" :class="data.source === 'mock' ? 'tag-mock' : 'tag-db'">
         {{ method === 'flow' ? '真实数据（成员1 已入库）'
            : (data.source === 'mock' ? 'cluster_result 待成员2，当前为坐标 mock' : '真实 KMeans 结果') }}
       </span>
     </div>
     <div v-if="err" class="errorbox">{{ err }}</div>
+    <EmbeddingView v-if="method==='embedding'" />
     <div v-if="loading" class="loading">聚类画像聚合中（首次约 30 秒，之后走缓存）…</div>
     <template v-else-if="data">
       <div class="cards">

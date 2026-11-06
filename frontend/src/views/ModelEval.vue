@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted, computed } from 'vue'
 import api from '../api'
+import ModelAnalysis from '../components/ModelAnalysis.vue'
 import ChartBox from '../components/ChartBox.vue'
 import MockBadge from '../components/MockBadge.vue'
 import { sources } from '../sources'
@@ -49,6 +50,7 @@ const r2Opt = computed(() => barOpt('r2', 'R² ↑越高越好'))
 
 <template>
   <div>
+    <ModelAnalysis />
     <div v-if="err" class="errorbox">{{ err }}</div>
     <template v-if="evals">
       <div class="panel" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px">

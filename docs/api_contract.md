@@ -511,9 +511,12 @@ predictions 覆盖**测试集最近 7 天 × 24 小时**。⚠️ **时间边界
 }
 ```
 
-> - `importance`：LR 为系数绝对值归一化，RF/GBT 为原生 feature importance；每模型 Top15。
+> - F5 已落地时，`importance` 与 `error_breakdown` 每行均包含 `target=rentals|returns`，表主键同样保留 target；每模型每目标独立分析。
+> - `importance`：LR 为标准化输入对应的系数绝对值归一化，RF/GBT 为原生 feature importance；每模型每目标 Top15。
 > - `group_type` 枚举：`hour`（0~23）/ `weekend`（工作日|周末）/ `flow_quantile`（站点流量四分位 Q1~Q4）；`n` 为该组样本数。
 > - 两表均空时前端隐藏两张图（不 mock），`model_eval` 指标仍从 §6 读取。
+> - 新增表尚未创建/数据库不可用时返回 HTTP 503，不返回假指标。`/api/sources.enhancements` 单列 similar / embedding / model_analysis 可用状态。
+> - 训练截止统一为 `<2021-06-17 00:00`；26个扩展预测特征，图节点画像27维。流量四分位仅用训练站点均值，平局按station_id排序。
 
 ---
 
