@@ -6,6 +6,7 @@
 默认模型为 lr（测试集 RMSE/R² 最优）。
 """
 import datetime as dt
+import math
 import time
 
 from flask import Flask, jsonify, request
@@ -244,6 +245,18 @@ def _cluster_pack(rows, method):
             "center_lat": round(sum(float(r["lat"]) for r in lst) / n, 4),
             "center_lng": round(sum(float(r["lng"]) for r in lst) / n, 4),
             "station_count": n})
+    # W6 F3：AI/模板簇画像（cluster_ai_label 为空时三字段为 null，前端隐藏徽章）
+    try:
+        ai_map = {r["cluster_id"]: r for r in query(
+            "SELECT cluster_id, label, description, tags FROM cluster_ai_label WHERE method = %s",
+            (method,))}
+    except Exception:
+        ai_map = {}
+    for c in clusters:
+        ai = ai_map.get(c["cluster_id"])
+        c["ai_label"] = ai["label"] if ai else None
+        c["ai_description"] = ai["description"] if ai else None
+        c["ai_tags"] = [t for t in (ai["tags"] or "").split(",") if t] if ai else None
     return disp, clusters
 
 
@@ -547,6 +560,91 @@ def data_quality():
                       for n in rule_names],
         }
     return ok(cached("quality", 24 * 3600, calc))
+
+
+# ---------- 13. 站点即时诊断（W6 增强 F4，契约 §13，成员3 整项）----------
+# 口径与 ml/rebalance_optimal.py 逐字一致：gap = Σ预测租出 − Σ预测还入、
+# 阈值 5、调运半径 3 km、haversine 同款公式（阈值常量沿用 §8 的 GAP_THRESHOLD）。
+DIAG_MAX_KM = 3.0
+
+
+def _haversine_km(a, b):
+    (la1, lo1), (la2, lo2) = a, b
+    dlat, dlon = math.radians(la2 - la1), math.radians(lo2 - lo1)
+    x = (math.sin(dlat / 2) ** 2
+         + math.cos(math.radians(la1)) * math.cos(math.radians(la2)) * math.sin(dlon / 2) ** 2)
+    return 6371.0 * 2 * math.asin(math.sqrt(x))
+
+
+@app.get("/api/station/diagnose")
+def station_diagnose():
+    sid = request.args.get("station_id", "")
+    date = request.args.get("date", config.LAST_FULL_DAY)
+    model = request.args.get("model", "lr")
+    if not sid:
+        return err("station_id 必填")
+    if model not in ("lr", "rf", "gbt"):
+        return err("model 仅支持 lr|rf|gbt")
+
+    # 1) 该站当日 24h 预测曲线（PK 前缀命中，毫秒级）
+    rows = query(
+        "SELECT dt_hour, target, pred_value FROM predict_result "
+        "WHERE station_id = %s AND model = %s AND dt_hour >= %s AND dt_hour < %s + INTERVAL 1 DAY "
+        "ORDER BY dt_hour", (sid, model, date, date))
+    if not rows:
+        return err("该日期无预测")
+    curve = {}
+    for r in rows:
+        c = curve.setdefault(iso(r["dt_hour"]), {"dt_hour": iso(r["dt_hour"])})
+        v = int(r["pred_value"]) if r["pred_value"] is not None else 0
+        if r["target"] == "rentals":
+            c["pred_rentals"] = v
+        else:
+            c["pred_returns"] = v
+    curve = [curve[k] for k in sorted(curve)]
+    gap = sum(c["pred_rentals"] - c["pred_returns"] for c in curve)
+    role = "shortage" if gap > GAP_THRESHOLD else ("surplus" if gap < -GAP_THRESHOLD else "balanced")
+
+    # 2) 是否已被当日调度方案覆盖（plan 表无 model 列，按日期 + 站点角色判断）
+    covered = bool(query(
+        "SELECT 1 FROM rebalance_plan WHERE plan_date = %s "
+        "AND (to_station = %s OR from_station = %s) LIMIT 1", (date, sid, sid)))
+
+    # 3) 缺车时：3km 内当日富余站 Top3（当日全站 gap 聚合结果缓存 24h）
+    donors = []
+    if role == "shortage":
+        def calc_gap_map():
+            rows = query(
+                "SELECT station_id, SUM(CASE WHEN target = 'rentals' THEN pred_value "
+                "ELSE -pred_value END) g FROM predict_result "
+                "WHERE model = %s AND dt_hour >= %s AND dt_hour < %s + INTERVAL 1 DAY "
+                "GROUP BY station_id", (model, date, date))
+            return {r["station_id"]: int(r["g"]) for r in rows}
+        gap_map = cached(f"diag_gap:{model}:{date}", 24 * 3600, calc_gap_map)
+        surplus = {s: -g for s, g in gap_map.items() if g < -GAP_THRESHOLD}
+        station_rows = _stations_rows()
+        coords = {s["station_id"]: (float(s["lat"]), float(s["lng"])) for s in station_rows}
+        name_of = {s["station_id"]: s["display_name"] for s in station_rows}
+        mine = coords.get(sid)
+        if mine:
+            near = []
+            for s, sp in surplus.items():
+                if s == sid or s not in coords:
+                    continue
+                d = _haversine_km(mine, coords[s])
+                if d <= DIAG_MAX_KM:
+                    near.append((round(d, 2), s, int(sp)))
+            donors = [{"station_id": s, "display_name": name_of.get(s, s),
+                       "distance_km": d, "surplus": sp}
+                      for d, s, sp in sorted(near)[:3]]
+
+    disp = next((s["display_name"] for s in _stations_rows() if s["station_id"] == sid), sid)
+    return ok({
+        "station_id": sid, "display_name": disp, "model": model, "date": date,
+        "curve": curve,
+        "gap_total": gap, "role": role, "covered": covered,
+        "donors": donors,
+    })
 
 
 @app.get("/api/health")

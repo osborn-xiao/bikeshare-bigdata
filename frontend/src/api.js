@@ -20,6 +20,7 @@ export default {
   clusterHourly: (method) => http.get('/cluster/hourly', { params: { method } }),
   rebalance: (date, plan_type) => http.get('/rebalance', { params: { date, plan_type } }),
   stationDetail: (station_id) => http.get('/station/detail', { params: { station_id } }),
+  diagnose: (station_id, date, model) => http.get('/station/diagnose', { params: { station_id, date, model } }),
   odTop: (limit) => http.get('/od/top', { params: { limit } }),
   dataQuality: () => http.get('/data/quality'),
   search: (q, type, page, size) => http.get('/search', { params: { q, type, page, size } }),
