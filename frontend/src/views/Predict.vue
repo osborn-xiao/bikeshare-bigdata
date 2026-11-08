@@ -57,8 +57,8 @@ const option = computed(() => {
       <span style="margin-left:14px">模型</span>
       <button v-for="m in ['lr','rf','gbt']" :key="m" class="btn" :class="{ active: model===m }"
         @click="model = m; load()">{{ m.toUpperCase() }}</button>
-      <span v-if="pred" :class="pred.source === 'mock' ? 'tag-mock' : 'tag-db'">
-        {{ pred.source === 'mock' ? '预测结果待成员2写入 predict_result，当前为 mock' : '真实预测结果' }}
+      <span v-if="pred && pred.source === 'mock'" class="tag-mock">
+        预测结果待成员2写入 predict_result，当前为 mock
       </span>
     </div>
     <div v-if="err" class="errorbox">{{ err }}</div>

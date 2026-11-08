@@ -148,8 +148,8 @@ const compareOption = computed(() => {
       <span style="margin-left:14px">分配方式</span>
       <button class="btn" :class="{ active: planType==='greedy' }" @click="planType='greedy'">就近贪心</button>
       <button class="btn" :class="{ active: planType==='optimal' }" @click="planType='optimal'">最小费用流</button>
-      <span v-if="data" :class="data.source === 'mock' ? 'tag-mock' : 'tag-db'">
-        {{ data.source === 'mock' ? '调度表待成员2预测出数后由成员1生成，当前为 mock' : '真实调度结果' }}
+      <span v-if="data && data.source === 'mock'" class="tag-mock">
+        调度表待成员2预测出数后由成员1生成，当前为 mock
       </span>
       <span style="font-size:11px;color:#475569">上图看"车往哪调"（黄弧线），下图看"为什么调"（站点红缺/青富，点越大缺口越大）</span>
     </div>

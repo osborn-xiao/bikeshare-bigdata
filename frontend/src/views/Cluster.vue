@@ -106,9 +106,8 @@ const radarOption = computed(() => {
       <button class="btn" :class="{ active: method==='geo' }" @click="method='geo'">地理簇（KMeans）</button>
       <button class="btn" :class="{ active: method==='flow' }" @click="method='flow'">骑行社区（Louvain）</button>
       <button class="btn" :class="{ active: method==='embedding' }" @click="method='embedding'">GCN嵌入（PCA）</button>
-      <span v-if="data" :class="data.source === 'mock' ? 'tag-mock' : 'tag-db'">
-        {{ method === 'flow' ? '真实数据（成员1 已入库）'
-           : (data.source === 'mock' ? 'cluster_result 待成员2，当前为坐标 mock' : '真实 KMeans 结果') }}
+      <span v-if="data && data.source === 'mock'" class="tag-mock">
+        cluster_result 待成员2，当前为坐标 mock
       </span>
     </div>
     <div v-if="err" class="errorbox">{{ err }}</div>
