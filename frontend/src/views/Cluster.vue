@@ -126,14 +126,21 @@ const radarOption = computed(() => {
         <div class="panel">
           <h3>簇画像雷达图（2 小时粒度、各簇按自身峰值归一化，看时段形状差异）</h3>
           <ChartBox :option="radarOption" height="340px" />
-          <div class="table-wrap" style="max-height:130px;margin-top:6px">
+          <div class="table-wrap" style="max-height:200px;margin-top:6px">
             <table class="tbl">
-              <thead><tr><th>ID</th><th>标签</th><th>站点数</th><th>中心</th></tr></thead>
-              <tbody><tr v-for="c in data.clusters" :key="c.cluster_id">
+              <thead><tr><th>ID</th><th>标签</th><th>AI 画像（W6 F3）</th><th>站点数</th></tr></thead>
+              <tbody><tr v-for="c in data.clusters" :key="c.cluster_id" :title="c.ai_description">
                 <td :style="{ color: colorOf(c.cluster_id) }">{{ c.cluster_id }}</td>
                 <td style="text-align:left">{{ c.label }}<span v-if="c.cluster_id === -1" style="color:#475569">（不在关系网，非社区）</span></td>
+                <td style="text-align:left">
+                  <template v-if="c.ai_label">
+                    <span class="tag-db" style="margin-left:0">{{ c.ai_label }}</span>
+                    <div style="color:#94a3b8;font-size:11px">{{ c.ai_description }}</div>
+                    <div v-if="c.ai_tags?.length" style="color:#4fd1c5;font-size:11px">#{{ c.ai_tags.join(' #') }}</div>
+                  </template>
+                  <span v-else style="color:#475569">—</span>
+                </td>
                 <td>{{ c.station_count }}</td>
-                <td style="color:#64748b">{{ c.center_lat?.toFixed(3) }}, {{ c.center_lng?.toFixed(3) }}</td>
               </tr></tbody>
             </table>
           </div>
