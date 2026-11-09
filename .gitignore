@@ -8,7 +8,11 @@ collector/raw_csv/
 .venv/
 .runtime/
 .runtime-linux/
-artifacts/
+artifacts/*
+!artifacts/README.md
+!artifacts/member1_import_3csv_latest.zip
+!artifacts/member2_w6_delivery.zip
+!artifacts/member2_w6_delivery.zip.sha256
 __pycache__/
 *.pyc
 

@@ -1,2 +1,6 @@
 # Keep the WSL launcher executable by bash after a Windows checkout.
 scripts/run_member2_wsl.sh text eol=lf
+
+# Preserve delivery archives and their checksum bytes.
+artifacts/*.zip binary
+artifacts/*.sha256 -text
