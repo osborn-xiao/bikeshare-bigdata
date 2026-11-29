@@ -14,7 +14,7 @@ from flask_cors import CORS
 
 import config
 import mocks
-from db import query
+from db import query, table_exists
 
 app = Flask(__name__)
 CORS(app)
@@ -399,6 +399,12 @@ def rebalance():
     if rows:
         evals = query("SELECT * FROM rebalance_eval WHERE plan_date = %s", (date,))
         cur = next((e for e in evals if e["plan_type"] == plan_type), None)
+        # 回测指标（ml/rebalance_backtest.py 产出；表未建时为空，前端不渲染该区）
+        backtest = query(
+            "SELECT plan_type, plan_bikes, actual_gap_total, precision_rate, "
+            "recall_rate, direction_hit_rate, bikes_to_surplus "
+            "FROM rebalance_backtest WHERE plan_date = %s", (date,)
+        ) if table_exists("rebalance_backtest") else []
         comparison = [{
             "plan_type": e["plan_type"], "total_orders": e["total_orders"],
             "total_bikes": e["total_bikes"],
@@ -450,7 +456,7 @@ def rebalance():
             "rebalance_list": [{**r, "distance_km": float(r["distance_km"] or 0)}
                                for r in rows],
             "gap_list": _gap_list(deficit, surplus, cov_in, cov_out),
-            "comparison": comparison, "source": "db",
+            "comparison": comparison, "backtest": backtest, "source": "db",
         })
 
     # mock：两套方案共用同一缺口/富余池

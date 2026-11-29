@@ -175,6 +175,25 @@ const compareOption = computed(() => {
         <div class="panel">
           <h3>两套方案并排对比（共用同一缺口池与 3km 上限）</h3>
           <ChartBox :option="compareOption" height="200px" />
+          <table v-if="data.backtest?.length" class="tbl" style="margin-top:8px">
+            <thead><tr>
+              <th style="text-align:left">回测（用当日实际租还核算）</th><th>查准率</th><th>查全率</th>
+              <th>方向正确率</th><th>调错方向</th>
+            </tr></thead>
+            <tbody>
+              <tr v-for="(b,i) in data.backtest" :key="'bt'+i"
+                  :title="`清单 ${b.plan_bikes} 辆 / 实际缺口 ${b.actual_gap_total} 辆`">
+                <td style="text-align:left">{{ b.plan_type === 'greedy' ? '就近贪心' : '最小费用流' }}</td>
+                <td :style="{ color: b.precision_rate >= 0.9 ? '#34d399' : '#fbbf24' }">{{ (b.precision_rate*100).toFixed(1) }}%</td>
+                <td>{{ (b.recall_rate*100).toFixed(1) }}%</td>
+                <td>{{ (b.direction_hit_rate*100).toFixed(1) }}%</td>
+                <td :style="{ color: b.bikes_to_surplus > 2000 ? '#fbbf24' : '#94a3b8' }">{{ b.bikes_to_surplus }} 辆</td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-if="data.backtest?.length" style="font-size:11px;color:#475569;margin:6px 0 0">
+            查准率 = 调运车辆中流向「真实缺口站」的比例；查全率 = 清单可补掉的实际缺口占比（ml/rebalance_backtest.py）
+          </p>
         </div>
         <div class="panel">
           <div class="toolbar" style="margin:0 0 6px">
